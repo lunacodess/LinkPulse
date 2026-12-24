@@ -1,8 +1,18 @@
 
+import ipaddress
 from datetime import datetime
 from typing import Optional
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, HttpUrl, Field, field_validator, ConfigDict
+from pydantic import (
+    BaseModel,
+    HttpUrl,
+    Field,
+    field_validator,
+    ConfigDict
+)
+
+from app.core.config import BACKEND_HOST
 
 
 class URLCreate(BaseModel):
@@ -20,9 +30,51 @@ class URLCreate(BaseModel):
 
     @field_validator("original_url")
     @classmethod
-    def validate_url_scheme(cls, value):
+    def validate_url_destination(cls, value):
         if value.scheme not in ("http", "https"):
-            raise ValueError("Only HTTP and HTTPS URLs are allowed.")
+            raise ValueError(
+                "Only HTTP and HTTPS URLs are allowed."
+            )
+
+        parsed = urlsplit(str(value))
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+
+        if not hostname:
+            raise ValueError("URL must contain a hostname.")
+
+        if parsed.username or parsed.password:
+            raise ValueError(
+                "URLs containing credentials are not allowed."
+            )
+
+        if hostname == BACKEND_HOST:
+            raise ValueError(
+                "Redirecting to the LinkPulse backend is not allowed."
+            )
+
+        if (
+            hostname == "localhost"
+            or hostname.endswith(".localhost")
+            or hostname.endswith((".local", ".internal", ".lan"))
+        ):
+            raise ValueError(
+                "Local and internal destinations are not allowed."
+            )
+
+        try:
+            ip = ipaddress.ip_address(hostname)
+
+            if not ip.is_global:
+                raise ValueError(
+                    "Private and non-public IP addresses are not allowed."
+                )
+
+        except ValueError as error:
+            if "not allowed" in str(error):
+                raise
+
+            # Ordinary domain names are allowed.
+
         return value
 
 
