@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.url import URL
@@ -12,39 +13,74 @@ from app.services.analytics_service import record_click
 
 
 def create_url(db: Session, url_data: URLCreate, current_user: User):
-    if url_data.custom_alias:
-        short_code = url_data.custom_alias
+    max_attempts = 5
 
-        existing_url = db.query(URL).filter(
-            URL.short_code == short_code
-        ).first()
+    for attempt in range(max_attempts):
+        if url_data.custom_alias:
+            short_code = url_data.custom_alias
 
-        if existing_url:
-            raise HTTPException(
-                status_code=409,
-                detail="This custom alias is already taken."
-            )
-    else:
-        short_code = generate_short_code()
+            existing_url = db.query(URL).filter(
+                URL.short_code == short_code
+            ).first()
 
-        while db.query(URL).filter(
-            URL.short_code == short_code
-        ).first():
+            if existing_url:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This custom alias is already taken."
+                )
+        else:
             short_code = generate_short_code()
 
-    db_url = URL(
-        original_url=str(url_data.original_url),
-        short_code=short_code,
-        expires_at=url_data.expires_at,
-        max_clicks=url_data.max_clicks,
-        user_id=current_user.id
+            existing_url = db.query(URL).filter(
+                URL.short_code == short_code
+            ).first()
+
+            if existing_url:
+                continue
+
+        db_url = URL(
+            original_url=str(url_data.original_url),
+            short_code=short_code,
+            expires_at=url_data.expires_at,
+            max_clicks=url_data.max_clicks,
+            user_id=current_user.id
+        )
+
+        try:
+            db.add(db_url)
+            db.commit()
+            db.refresh(db_url)
+            return db_url
+
+        except IntegrityError:
+            db.rollback()
+
+            # A custom alias must never be silently changed.
+            if url_data.custom_alias:
+                existing_url = db.query(URL).filter(
+                    URL.short_code == short_code
+                ).first()
+
+                if existing_url:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This custom alias is already taken."
+                    )
+
+                raise
+
+            # Retry only if another request created this exact code.
+            existing_url = db.query(URL).filter(
+                URL.short_code == short_code
+            ).first()
+
+            if not existing_url:
+                raise
+
+    raise HTTPException(
+        status_code=503,
+        detail="Could not generate a unique short code. Please try again."
     )
-
-    db.add(db_url)
-    db.commit()
-    db.refresh(db_url)
-
-    return db_url
 
 
 def get_user_urls(db: Session, current_user: User):

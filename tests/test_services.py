@@ -5,6 +5,8 @@ from app.services.code_generator import generate_short_code
 from app.services.auth_service import hash_password, verify_password
 from app.services.qr_service import generate_qr_code
 from app.schemas.url import URLCreate
+from unittest.mock import patch
+from main import app
 
 
 def test_short_code_has_seven_characters():
@@ -58,3 +60,54 @@ def test_url_schema_rejects_backend_destination():
 def test_url_schema_accepts_public_https_destination():
     url = URLCreate(original_url="https://example.com/page")
     assert str(url.original_url).startswith("https://")
+
+def test_create_url_retries_when_generated_code_exists(client):
+    from app.database.dependencies import get_db
+    from app.models.url import URL
+    from app.models.user import User
+    from app.schemas.url import URLCreate
+    from app.services.url_service import create_url
+
+    # Register a user in the test database.
+    client.post(
+        "/auth/register",
+        json={
+            "email": "collision@example.com",
+            "password": "TestPassword123!"
+        }
+    )
+
+    # Get the test database session.
+    db_dependency = app.dependency_overrides[get_db]()
+    db = next(db_dependency)
+
+    try:
+        user = db.query(User).filter(
+            User.email == "collision@example.com"
+        ).first()
+
+        # Reserve the first generated code.
+        existing_url = URL(
+            original_url="https://example.com",
+            short_code="abc1234",
+            user_id=user.id
+        )
+        db.add(existing_url)
+        db.commit()
+
+        # First generation collides; second one is available.
+        with patch(
+            "app.services.url_service.generate_short_code",
+            side_effect=["abc1234", "xyz5678"]
+        ):
+            result = create_url(
+                db,
+                URLCreate(original_url="https://openai.com"),
+                user
+            )
+
+        assert result.short_code == "xyz5678"
+
+    finally:
+        db.close()
+        db_dependency.close()
