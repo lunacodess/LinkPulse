@@ -139,6 +139,16 @@ ALTER TABLE public.click_events ENABLE ROW LEVEL SECURITY;
 -- -----------------------------------------------------------------------------
 -- 4.1 Table: public.users
 -- -----------------------------------------------------------------------------
+-- REVIEW FINDING (before applying to Supabase):
+--   PostgreSQL evaluates FOR SELECT RLS policies on `INSERT ... RETURNING`.
+--   With `users_select_self_or_login` below, `INSERT INTO public.users (...)
+--   VALUES (...) RETURNING id` (used by SQLAlchemy in POST /auth/register and
+--   by test_rls_isolation.sql line 86) will fail with SQLSTATE 42501 when only
+--   `app.auth_flow = 'register'` is set. Before applying this file live, update
+--   this SELECT policy to allow returning the just-inserted row (for example,
+--   scoped to a normalized `app.register_email` setting) or use a minimal
+--   SECURITY DEFINER registration helper, then re-run test_rls_isolation.sql.
+--
 -- SELECT: authenticated user sees only their own row; login route can look up
 -- exactly one matching normalized email row (prevents listing other users).
 CREATE POLICY users_select_self_or_login
