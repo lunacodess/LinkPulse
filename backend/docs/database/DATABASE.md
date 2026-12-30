@@ -292,3 +292,7 @@ No shared backend files were modified in this PR. The table below documents the 
   - Hard-deleting a user cascades to `campaigns`, `urls`, and `click_events`.
 - [ ] Live Supabase check via [`verify_supabase.sql`](./verify_supabase.sql) (tables, constraints, indexes, `rowsecurity = true`, `pg_policies`, `rolbypassrls`, `role_table_grants`).
 - [ ] Disposable PostgreSQL 15+ RLS isolation check via [`test_rls_isolation.sql`](./test_rls_isolation.sql) (fictional Alice & Bob accounts as `linkpulse_app`, wrapped in `BEGIN; ... ROLLBACK;`, verifying no context leak, Option 2A isolation, Option 2B redirect/expiry/limit/truncation, direct `click_events` insert block, composite FK rejection, and `anon` blocking).
+
+### Checks Actually Executed vs Pending Execution
+- **Executed locally (static only):** SQL safety/mutation checks, secret scan, `pg_catalog.nullif`/`pg_catalog.coalesce` syntax bug fix in `RLS_POLICIES.sql`, constraint/index consistency check (`17/17` names match between `schema.sql` and `DATABASE.md`), visual inspection of `ERD.png`, and `git diff` review confirming zero backend file changes in the PR.
+- **NOT executed (no local PostgreSQL server, `psql`, `docker`, or SQL parser available; production Supabase untouched):** Live execution of `schema.sql`, `RLS_POLICIES.sql`, `verify_supabase.sql`, and `test_rls_isolation.sql`. Run `test_rls_isolation.sql` on a disposable PostgreSQL 15+ instance before applying proposed policies to Supabase.
