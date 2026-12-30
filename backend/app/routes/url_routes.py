@@ -133,9 +133,9 @@ def redirect_to_original(
     request: Request,
     db: Session = Depends(get_db)
 ):
-    url = get_original_url(db, short_code, request)
+    destination_url = get_original_url(db, short_code, request)
 
     return RedirectResponse(
-        url=url.original_url,
+        url=destination_url,
         status_code=302
     )
