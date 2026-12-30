@@ -146,10 +146,10 @@ ON public.users
 FOR SELECT
 TO linkpulse_app
 USING (
-    id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
     OR (
         pg_catalog.current_setting('app.auth_flow', true) = 'login'
-        AND pg_catalog.nullif(pg_catalog.current_setting('app.login_email', true), '') IS NOT NULL
+        AND NULLIF(pg_catalog.current_setting('app.login_email', true), '') IS NOT NULL
         AND email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.login_email', true)))
     )
 );
@@ -171,10 +171,10 @@ ON public.users
 FOR UPDATE
 TO linkpulse_app
 USING (
-    id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 )
 WITH CHECK (
-    id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 -- DELETE: owner only (triggers ON DELETE CASCADE on campaigns, urls, click_events).
@@ -183,7 +183,7 @@ ON public.users
 FOR DELETE
 TO linkpulse_app
 USING (
-    id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 -- -----------------------------------------------------------------------------
@@ -195,7 +195,7 @@ ON public.campaigns
 FOR SELECT
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY campaigns_insert_owner
@@ -203,7 +203,7 @@ ON public.campaigns
 FOR INSERT
 TO linkpulse_app
 WITH CHECK (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY campaigns_update_owner
@@ -211,10 +211,10 @@ ON public.campaigns
 FOR UPDATE
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 )
 WITH CHECK (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY campaigns_delete_owner
@@ -222,7 +222,7 @@ ON public.campaigns
 FOR DELETE
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 -- -----------------------------------------------------------------------------
@@ -238,7 +238,7 @@ ON public.urls
 FOR SELECT
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY urls_insert_owner
@@ -246,7 +246,7 @@ ON public.urls
 FOR INSERT
 TO linkpulse_app
 WITH CHECK (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY urls_update_owner
@@ -254,10 +254,10 @@ ON public.urls
 FOR UPDATE
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 )
 WITH CHECK (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 CREATE POLICY urls_delete_owner
@@ -265,7 +265,7 @@ ON public.urls
 FOR DELETE
 TO linkpulse_app
 USING (
-    user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+    user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
 );
 
 -- -----------------------------------------------------------------------------
@@ -283,7 +283,7 @@ USING (
         SELECT 1
         FROM public.urls u
         WHERE u.id = click_events.url_id
-          AND u.user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+          AND u.user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
     )
 );
 
@@ -296,7 +296,7 @@ USING (
         SELECT 1
         FROM public.urls u
         WHERE u.id = click_events.url_id
-          AND u.user_id = pg_catalog.nullif(pg_catalog.current_setting('app.current_user_id', true), '')::integer
+          AND u.user_id = NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::integer
     )
 );
 */
@@ -393,12 +393,12 @@ BEGIN
         referrer
     ) VALUES (
         v_url.id,
-        pg_catalog.left(pg_catalog.coalesce(pg_catalog.nullif(p_browser, ''), 'Unknown'), 100),
-        pg_catalog.left(pg_catalog.coalesce(pg_catalog.nullif(p_operating_system, ''), 'Unknown'), 100),
-        pg_catalog.left(pg_catalog.coalesce(pg_catalog.nullif(p_device, ''), 'Unknown'), 100),
-        pg_catalog.left(pg_catalog.coalesce(pg_catalog.nullif(p_country, ''), 'Unknown'), 100),
-        pg_catalog.left(pg_catalog.coalesce(pg_catalog.nullif(p_city, ''), 'Unknown'), 100),
-        pg_catalog.nullif(p_referrer, '')
+        pg_catalog.left(COALESCE(NULLIF(p_browser, ''), 'Unknown'), 100),
+        pg_catalog.left(COALESCE(NULLIF(p_operating_system, ''), 'Unknown'), 100),
+        pg_catalog.left(COALESCE(NULLIF(p_device, ''), 'Unknown'), 100),
+        pg_catalog.left(COALESCE(NULLIF(p_country, ''), 'Unknown'), 100),
+        pg_catalog.left(COALESCE(NULLIF(p_city, ''), 'Unknown'), 100),
+        NULLIF(p_referrer, '')
     );
 
     RETURN QUERY SELECT 'ok'::text, v_url.original_url;
@@ -438,7 +438,8 @@ SELECT
     p.proname AS function_name,
     pg_get_userbyid(p.proowner) AS owner_role,
     p.prosecdef AS is_security_definer,
-    p.proconfig AS function_config
+    p.proconfig AS function_config,
+    p.proacl AS function_acl
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname = 'public'
