@@ -237,17 +237,34 @@ BEGIN
         RAISE EXCEPTION 'TEST 11a FAILED: redirect returned (%, %)', v_status, v_dest;
     END IF;
 
-    -- Expired URL
+    -- Case-sensitive Base62 redirect: lowercase 'promo2026' resolves to Bob
+    SELECT status, destination_url INTO v_status, v_dest
+    FROM public.resolve_and_record_click('promo2026');
+    IF v_status <> 'ok' OR v_dest <> 'https://example.com/bob' THEN
+        RAISE EXCEPTION 'TEST 11b FAILED: lowercase Base62 redirect returned (%, %)', v_status, v_dest;
+    END IF;
+
+    -- Non-existent code
+    SELECT status INTO v_status FROM public.resolve_and_record_click('DoesNotExist123');
+    IF v_status <> 'not_found' THEN
+        RAISE EXCEPTION 'TEST 11c FAILED: unknown code returned %', v_status;
+    END IF;
+
+    -- Expired URL (first call deactivates -> 'expired', second call -> 'inactive')
     SELECT status INTO v_status FROM public.resolve_and_record_click('Exp2026');
     IF v_status <> 'expired' THEN
-        RAISE EXCEPTION 'TEST 11b FAILED: expired URL returned %', v_status;
+        RAISE EXCEPTION 'TEST 11d FAILED: expired URL returned %', v_status;
+    END IF;
+    SELECT status INTO v_status FROM public.resolve_and_record_click('Exp2026');
+    IF v_status <> 'inactive' THEN
+        RAISE EXCEPTION 'TEST 11e FAILED: deactivated URL returned %', v_status;
     END IF;
 
     -- max_clicks=1: first click ok, second click limit_reached
     SELECT status INTO v_status FROM public.resolve_and_record_click('Lim2026');
-    IF v_status <> 'ok' THEN RAISE EXCEPTION 'TEST 11c FAILED: first click returned %', v_status; END IF;
+    IF v_status <> 'ok' THEN RAISE EXCEPTION 'TEST 11f FAILED: first click returned %', v_status; END IF;
     SELECT status INTO v_status FROM public.resolve_and_record_click('Lim2026');
-    IF v_status <> 'limit_reached' THEN RAISE EXCEPTION 'TEST 11d FAILED: second click returned %', v_status; END IF;
+    IF v_status <> 'limit_reached' THEN RAISE EXCEPTION 'TEST 11g FAILED: second click returned %', v_status; END IF;
 
     -- TEST 12: Direct INSERT into click_events is blocked for linkpulse_app
     v_failed := false;
@@ -259,10 +276,12 @@ BEGIN
     IF NOT v_failed THEN RAISE EXCEPTION 'TEST 12 FAILED: direct click_events insert allowed'; END IF;
     RAISE NOTICE 'TEST 11-12 PASSED: public redirect, expiry, click limit, truncation & direct-insert block verified';
 
-    -- TEST 13: Alice sees click event, Bob sees 0 click events
+    -- TEST 13: Alice sees click event (with 100-char truncation), Bob sees 0 click events
     PERFORM set_config('app.current_user_id', v_alice_id::text, true);
-    SELECT COUNT(*) INTO v_cnt FROM public.click_events WHERE url_id = v_alice_url_id;
-    IF v_cnt <> 1 THEN RAISE EXCEPTION 'TEST 13a FAILED: Alice saw % click events', v_cnt; END IF;
+    SELECT COUNT(*) INTO v_cnt
+    FROM public.click_events
+    WHERE url_id = v_alice_url_id AND pg_catalog.char_length(browser) = 100;
+    IF v_cnt <> 1 THEN RAISE EXCEPTION 'TEST 13a FAILED: Alice saw % truncated click events', v_cnt; END IF;
 
     SELECT is_active INTO v_is_active FROM public.urls WHERE id = v_exp_url_id;
     IF v_is_active THEN RAISE EXCEPTION 'TEST 13b FAILED: expired URL stayed active'; END IF;
@@ -271,15 +290,18 @@ BEGIN
     SELECT COUNT(*) INTO v_cnt FROM public.click_events WHERE url_id = v_alice_url_id;
     IF v_cnt <> 0 THEN RAISE EXCEPTION 'TEST 13c FAILED: Bob saw Alice click events'; END IF;
 
-    -- TEST 14: Deleting Alice's campaign sets ONLY campaign_id to NULL (user_id preserved)
+    -- TEST 14: Deleting Alice's campaign sets ONLY campaign_id to NULL (user_id & clicks preserved)
     PERFORM set_config('app.current_user_id', v_alice_id::text, true);
     DELETE FROM public.campaigns WHERE id = v_alice_camp_id;
 
     SELECT campaign_id, user_id INTO v_camp_after, v_user_after
     FROM public.urls WHERE id = v_alice_url_id;
     IF v_camp_after IS NOT NULL OR v_user_after <> v_alice_id THEN
-        RAISE EXCEPTION 'TEST 14 FAILED: campaign_id=%, user_id=%', v_camp_after, v_user_after;
+        RAISE EXCEPTION 'TEST 14a FAILED: campaign_id=%, user_id=%', v_camp_after, v_user_after;
     END IF;
+
+    SELECT COUNT(*) INTO v_cnt FROM public.click_events WHERE url_id = v_alice_url_id;
+    IF v_cnt <> 1 THEN RAISE EXCEPTION 'TEST 14b FAILED: click event was lost after campaign delete (%)', v_cnt; END IF;
     RAISE NOTICE 'TEST 13-14 PASSED: click_events isolation and ON DELETE SET NULL (campaign_id) verified';
 
     -- TEST 15: Clearing context simulates pooled connection reuse -> 0 rows visible
