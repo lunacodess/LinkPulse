@@ -1,12 +1,13 @@
 import os
+import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
 from app.database.connection import normalize_database_url
@@ -38,7 +39,7 @@ def _auth_headers(token: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Email normalization & JWT authentication
+# Email normalization, registration/login RLS contexts & JWT authentication
 # ---------------------------------------------------------------------------
 
 def test_register_and_login_normalize_email(client):
@@ -65,6 +66,101 @@ def test_register_and_login_normalize_email(client):
     assert "access_token" in login.json()
 
 
+def test_register_and_login_routes_bind_scoped_rls_context(client, db_session):
+    recorded_contexts = []
+    real_set_rls_context = set_rls_context
+
+    def spy_set_rls_context(db, **kwargs):
+        ctx = real_set_rls_context(db, **kwargs)
+        recorded_contexts.append(dict(ctx))
+        return ctx
+
+    with patch("app.routes.auth_routes.set_rls_context", side_effect=spy_set_rls_context):
+        reg = client.post(
+            "/auth/register",
+            json={"email": "  NewUser@Example.COM  ", "password": "TestPassword123!"},
+        )
+        assert reg.status_code == 200
+        assert reg.json()["email"] == "newuser@example.com"
+
+        # Duplicate registration still binds scoped register_email and returns 409
+        dup = client.post(
+            "/auth/register",
+            json={"email": "newuser@example.com", "password": "OtherPassword123!"},
+        )
+        assert dup.status_code == 409
+
+        login = client.post(
+            "/auth/login",
+            data={"username": "  NEWUSER@Example.COM ", "password": "TestPassword123!"},
+        )
+        assert login.status_code == 200
+
+    assert recorded_contexts == [
+        {
+            "current_user_id": "",
+            "auth_flow": "register",
+            "login_email": "",
+            "register_email": "newuser@example.com",
+        },
+        {
+            "current_user_id": "",
+            "auth_flow": "register",
+            "login_email": "",
+            "register_email": "newuser@example.com",
+        },
+        {
+            "current_user_id": "",
+            "auth_flow": "login",
+            "login_email": "newuser@example.com",
+            "register_email": "",
+        },
+    ]
+    assert db_session.query(User).filter(User.email == "newuser@example.com").count() == 1
+
+
+def test_proposed_users_rls_policy_contract():
+    """Verify RLS_POLICIES.sql defines register_email scoping for INSERT ... RETURNING
+    while preserving login and authenticated-user rules."""
+    from pathlib import Path
+
+    sql_path = (
+        Path(__file__).resolve().parents[1]
+        / "backend"
+        / "docs"
+        / "database"
+        / "RLS_POLICIES.sql"
+    )
+    sql = sql_path.read_text(encoding="utf-8")
+
+    # Documented GUC list includes app.register_email
+    assert "app.register_email" in sql
+
+    # Extract users_select_self_or_login block
+    select_start = sql.index("CREATE POLICY users_select_self_or_login")
+    select_end = sql.index(");", select_start) + 2
+    select_policy = sql[select_start:select_end]
+
+    # Preserves authenticated user check
+    assert "pg_catalog.current_setting('app.current_user_id', true)" in select_policy
+    # Preserves login flow check
+    assert "pg_catalog.current_setting('app.auth_flow', true) = 'login'" in select_policy
+    assert "app.login_email" in select_policy
+    # Scopes register flow strictly to app.register_email
+    assert "pg_catalog.current_setting('app.auth_flow', true) = 'register'" in select_policy
+    assert "NULLIF(pg_catalog.current_setting('app.register_email', true), '') IS NOT NULL" in select_policy
+    assert "email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.register_email', true)))" in select_policy
+
+    # Extract users_insert_register block
+    insert_start = sql.index("CREATE POLICY users_insert_register")
+    insert_end = sql.index(");", insert_start) + 2
+    insert_policy = sql[insert_start:insert_end]
+
+    assert "pg_catalog.current_setting('app.auth_flow', true) = 'register'" in insert_policy
+    assert "NULLIF(pg_catalog.current_setting('app.register_email', true), '') IS NOT NULL" in insert_policy
+    assert "email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.register_email', true)))" in insert_policy
+
+
 @pytest.mark.parametrize("bad_sub", [None, "", "0", "-5", "abc", "²", 123])
 def test_get_current_user_rejects_invalid_sub(db_session, bad_sub):
     token = create_access_token({"sub": bad_sub})
@@ -85,6 +181,7 @@ def test_get_current_user_sets_rls_context_before_querying_user(client, db_sessi
         "current_user_id": str(user.id),
         "auth_flow": "",
         "login_email": "",
+        "register_email": "",
     }
 
 
@@ -276,15 +373,38 @@ def test_set_rls_context_validation(db_session):
     with pytest.raises(ValueError):
         set_rls_context(db_session, auth_flow="login")
     with pytest.raises(ValueError):
+        set_rls_context(db_session, auth_flow="login", login_email="   ")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, auth_flow="login", login_email="a@example.com\n")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, auth_flow="register")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, auth_flow="register", register_email="   ")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, auth_flow="register", register_email="a@example.com\x00")
+    with pytest.raises(ValueError):
         set_rls_context(db_session, auth_flow="register", login_email="a@example.com")
     with pytest.raises(ValueError):
-        set_rls_context(db_session, user_id=1, auth_flow="register")
+        set_rls_context(db_session, auth_flow="login", register_email="a@example.com")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, user_id=1, auth_flow="register", register_email="a@example.com")
+    with pytest.raises(ValueError):
+        set_rls_context(db_session, user_id=1, register_email="a@example.com")
 
-    ctx = set_rls_context(db_session, auth_flow="login", login_email="  Bob@Example.COM ")
-    assert ctx == {
+    reg_ctx = set_rls_context(db_session, auth_flow="register", register_email="  Alice@Example.COM ")
+    assert reg_ctx == {
+        "current_user_id": "",
+        "auth_flow": "register",
+        "login_email": "",
+        "register_email": "alice@example.com",
+    }
+
+    login_ctx = set_rls_context(db_session, auth_flow="login", login_email="  Bob@Example.COM ")
+    assert login_ctx == {
         "current_user_id": "",
         "auth_flow": "login",
         "login_email": "bob@example.com",
+        "register_email": "",
     }
 
     clear_rls_context(db_session)
@@ -300,6 +420,7 @@ def test_after_begin_applies_local_context_on_postgresql_and_not_sqlite():
                 "current_user_id": "42",
                 "auth_flow": "",
                 "login_email": "",
+                "register_email": "",
             }
         }
     )
@@ -310,11 +431,38 @@ def test_after_begin_applies_local_context_on_postgresql_and_not_sqlite():
     assert "pg_catalog.set_config('app.current_user_id', :current_user_id, true)" in str(sql_arg)
     assert "pg_catalog.set_config('app.auth_flow', :auth_flow, true)" in str(sql_arg)
     assert "pg_catalog.set_config('app.login_email', :login_email, true)" in str(sql_arg)
-    assert params_arg == {"current_user_id": "42", "auth_flow": "", "login_email": ""}
+    assert "pg_catalog.set_config('app.register_email', :register_email, true)" in str(sql_arg)
+    assert params_arg == {
+        "current_user_id": "42",
+        "auth_flow": "",
+        "login_email": "",
+        "register_email": "",
+    }
 
     # Re-applying on a second transaction (e.g., after commit) re-sends context
     _apply_rls_after_begin(pg_session, MagicMock(), pg_conn)
     assert pg_conn.execute.call_count == 2
+
+    # Register flow clears current_user_id/login_email and sets register_email
+    reg_conn = MagicMock()
+    reg_conn.dialect.name = "postgresql"
+    reg_session = SimpleNamespace(
+        info={
+            RLS_INFO_KEY: {
+                "current_user_id": "",
+                "auth_flow": "register",
+                "login_email": "",
+                "register_email": "alice@example.com",
+            }
+        }
+    )
+    _apply_rls_after_begin(reg_session, MagicMock(), reg_conn)
+    assert reg_conn.execute.call_args.args[1] == {
+        "current_user_id": "",
+        "auth_flow": "register",
+        "login_email": "",
+        "register_email": "alice@example.com",
+    }
 
     # Session without RLS context sends nothing
     empty_conn = MagicMock()
@@ -331,7 +479,14 @@ def test_after_begin_applies_local_context_on_postgresql_and_not_sqlite():
 
 def test_get_db_clears_rls_context_on_exit():
     fake_db = MagicMock()
-    fake_db.info = {RLS_INFO_KEY: {"current_user_id": "7", "auth_flow": "", "login_email": ""}}
+    fake_db.info = {
+        RLS_INFO_KEY: {
+            "current_user_id": "7",
+            "auth_flow": "",
+            "login_email": "",
+            "register_email": "",
+        }
+    }
 
     with patch("app.database.dependencies.SessionLocal", return_value=fake_db):
         gen = get_db()
@@ -554,28 +709,174 @@ def test_postgresql_rls_isolation_integration():
     assert test_url != prod_url, "Refusing to run integration tests against DATABASE_URL."
     assert test_url.startswith("postgresql"), "TEST_DATABASE_URL must be a PostgreSQL URL."
 
+    run_id = uuid.uuid4().hex[:8]
+    alice_email = f"rls-alice-{run_id}@example.test"
+    bob_email = f"rls-bob-{run_id}@example.test"
+    mismatch_email = f"rls-mallory-{run_id}@example.test"
+    alice_code = f"RlsA{run_id}"
+    bob_code = f"RlsB{run_id}"
+    spoof_code = f"RlsS{run_id}"
+    cross_code = f"RlsC{run_id}"
+
     pg_engine = create_engine(test_url, pool_pre_ping=True)
     PgSession = sessionmaker(autocommit=False, autoflush=False, bind=pg_engine)
-    db = PgSession()
+    conn = pg_engine.connect()
+    outer_tx = conn.begin()
+    db = PgSession(bind=conn)
+
     try:
         role_info = db.execute(
-            text("SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            text(
+                "SELECT current_user, rolsuper, rolbypassrls "
+                "FROM pg_roles WHERE rolname = current_user"
+            )
         ).mappings().one()
         assert role_info["rolsuper"] is False
         assert role_info["rolbypassrls"] is False
 
         # Without RLS context, all 4 tables return 0 rows
+        clear_rls_context(db)
         for table in ("users", "campaigns", "urls", "click_events"):
             assert db.execute(text(f"SELECT COUNT(*) FROM public.{table}")).scalar() == 0
-        db.rollback()
 
-        # Verify transaction-local context does not leak across pooled sessions
-        set_rls_context(db, user_id=999999)
-        assert db.execute(text("SELECT current_setting('app.current_user_id', true)")).scalar() == "999999"
-        db.commit()
-        clear_rls_context(db, reset_active_transaction=False)
-        assert db.execute(text("SELECT COALESCE(current_setting('app.current_user_id', true), '')")).scalar() == ""
+        # Register Alice via INSERT ... RETURNING under app.register_email
+        set_rls_context(db, auth_flow="register", register_email=alice_email)
+        alice = User(email=alice_email, hashed_password="fake-bcrypt-hash-alice")
+        db.add(alice)
+        db.flush()
+        alice_id = alice.id
+        assert alice_id > 0
+
+        # Register Bob via INSERT ... RETURNING; must not see Alice
+        set_rls_context(db, auth_flow="register", register_email=bob_email)
+        bob = User(email=bob_email, hashed_password="fake-bcrypt-hash-bob")
+        db.add(bob)
+        db.flush()
+        bob_id = bob.id
+        assert bob_id > 0
+        assert db.query(User).filter(User.email == alice_email).count() == 0
+        assert db.query(User).filter(User.email == bob_email).count() == 1
+
+        # Mismatched register_email cannot INSERT ... RETURNING another email
+        with pytest.raises(ProgrammingError) as exc:
+            with db.begin_nested():
+                db.add(User(email=mismatch_email, hashed_password="fake-hash-mallory"))
+                db.flush()
+        assert getattr(exc.value.orig, "sqlstate", None) == "42501"
+
+        # Duplicate email is still rejected globally under RLS (SQLSTATE 23505)
+        set_rls_context(db, auth_flow="register", register_email=alice_email)
+        with pytest.raises(IntegrityError) as exc:
+            with db.begin_nested():
+                db.add(User(email=alice_email, hashed_password="fake-hash-duplicate"))
+                db.flush()
+        assert is_unique_violation(exc.value, constraint_name="uq_users_email") is True
+
+        # Login flow sees ONLY the single matching normalized email row
+        set_rls_context(db, auth_flow="login", login_email=f"  {alice_email.upper()}  ")
+        visible_login_users = db.query(User).all()
+        assert [u.email for u in visible_login_users] == [alice_email]
+
+        # Authenticated Alice creates a campaign and URL
+        set_rls_context(db, user_id=alice_id)
+        alice_camp = Campaign(user_id=alice_id, name=f"Launch-{run_id}")
+        db.add(alice_camp)
+        db.flush()
+        alice_camp_id = alice_camp.id
+
+        alice_url = URL(
+            user_id=alice_id,
+            campaign_id=alice_camp_id,
+            original_url="https://example.com/alice",
+            short_code=alice_code,
+        )
+        db.add(alice_url)
+        db.flush()
+        alice_url_id = alice_url.id
+
+        # Authenticated Bob cannot read, update, delete, spoof, or cross-link Alice's rows
+        set_rls_context(db, user_id=bob_id)
+        assert db.query(User).filter(User.id == alice_id).count() == 0
+        assert db.query(Campaign).filter(Campaign.id == alice_camp_id).count() == 0
+        assert db.query(URL).filter(URL.id == alice_url_id).count() == 0
+
+        updated = db.execute(
+            text("UPDATE public.urls SET original_url = 'https://evil.test' WHERE id = :id"),
+            {"id": alice_url_id},
+        ).rowcount
+        assert updated == 0
+
+        deleted = db.execute(
+            text("DELETE FROM public.campaigns WHERE id = :id"),
+            {"id": alice_camp_id},
+        ).rowcount
+        assert deleted == 0
+
+        with pytest.raises(ProgrammingError) as exc:
+            with db.begin_nested():
+                db.add(
+                    URL(
+                        user_id=alice_id,
+                        original_url="https://evil.test",
+                        short_code=spoof_code,
+                    )
+                )
+                db.flush()
+        assert getattr(exc.value.orig, "sqlstate", None) == "42501"
+
+        with pytest.raises(IntegrityError) as exc:
+            with db.begin_nested():
+                db.add(
+                    URL(
+                        user_id=bob_id,
+                        campaign_id=alice_camp_id,
+                        original_url="https://example.com/cross",
+                        short_code=cross_code,
+                    )
+                )
+                db.flush()
+        assert getattr(exc.value.orig, "sqlstate", None) == "23503"
+
+        # Bob can insert his own URL; Alice still sees only her own URL
+        bob_url = URL(
+            user_id=bob_id,
+            original_url="https://example.com/bob",
+            short_code=bob_code,
+        )
+        db.add(bob_url)
+        db.flush()
+        bob_url_id = bob_url.id
+        assert db.query(URL).filter(URL.id == bob_url_id).count() == 1
+
+        set_rls_context(db, user_id=alice_id)
+        assert db.query(URL).filter(URL.id == bob_url_id).count() == 0
+        assert db.query(URL).filter(URL.id == alice_url_id).count() == 1
+
+        # Option 2B public redirect records click with no user context
+        clear_rls_context(db)
+        redirect_row = db.execute(
+            text("SELECT status, destination_url FROM public.resolve_and_record_click(:code)"),
+            {"code": alice_code},
+        ).mappings().one()
+        assert redirect_row["status"] == "ok"
+        assert redirect_row["destination_url"] == "https://example.com/alice"
+
+        # Alice sees her click event; Bob sees none
+        set_rls_context(db, user_id=alice_id)
+        assert db.query(ClickEvent).filter(ClickEvent.url_id == alice_url_id).count() == 1
+
+        set_rls_context(db, user_id=bob_id)
+        assert db.query(ClickEvent).filter(ClickEvent.url_id == alice_url_id).count() == 0
+
+        # Clearing context resets all 4 GUCs and hides all rows again
+        clear_rls_context(db)
+        for guc in ("app.current_user_id", "app.auth_flow", "app.login_email", "app.register_email"):
+            assert db.execute(text("SELECT COALESCE(current_setting(:g, true), '')"), {"g": guc}).scalar() == ""
+        assert db.execute(text("SELECT COUNT(*) FROM public.users")).scalar() == 0
+        assert db.execute(text("SELECT COUNT(*) FROM public.urls")).scalar() == 0
     finally:
         db.info.pop(RLS_INFO_KEY, None)
         db.close()
+        outer_tx.rollback()
+        conn.close()
         pg_engine.dispose()

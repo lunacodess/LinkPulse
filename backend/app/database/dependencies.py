@@ -21,7 +21,8 @@ _SET_RLS_CONTEXT_SQL = text(
     SELECT
         pg_catalog.set_config('app.current_user_id', :current_user_id, true),
         pg_catalog.set_config('app.auth_flow', :auth_flow, true),
-        pg_catalog.set_config('app.login_email', :login_email, true)
+        pg_catalog.set_config('app.login_email', :login_email, true),
+        pg_catalog.set_config('app.register_email', :register_email, true)
     """
 )
 
@@ -29,6 +30,7 @@ _EMPTY_RLS_CONTEXT = {
     "current_user_id": "",
     "auth_flow": "",
     "login_email": "",
+    "register_email": "",
 }
 
 
@@ -49,6 +51,7 @@ def apply_rls_context_to_connection(
         "current_user_id": rls_context.get("current_user_id", ""),
         "auth_flow": rls_context.get("auth_flow", ""),
         "login_email": rls_context.get("login_email", ""),
+        "register_email": rls_context.get("register_email", ""),
     }
     connection.execute(_SET_RLS_CONTEXT_SQL, params)
 
@@ -94,12 +97,24 @@ def _validate_positive_user_id(user_id: int | str) -> str:
     raise ValueError("user_id must be a positive integer.")
 
 
+def _normalize_email_context_value(email: Optional[str], field_name: str) -> str:
+    if not isinstance(email, str):
+        raise ValueError(f"{field_name} must be a non-empty string.")
+    if any(ch in email for ch in ("\x00", "\r", "\n")):
+        raise ValueError(f"{field_name} contains invalid control characters.")
+    normalized = email.strip().lower()
+    if not normalized:
+        raise ValueError(f"{field_name} is required.")
+    return normalized
+
+
 def set_rls_context(
     db: Session,
     *,
     user_id: Optional[int | str] = None,
     auth_flow: Optional[str] = None,
     login_email: Optional[str] = None,
+    register_email: Optional[str] = None,
 ) -> dict[str, str]:
     """Validate and bind transaction-local RLS context to a SQLAlchemy Session."""
     if user_id is not None and auth_flow is not None:
@@ -108,9 +123,13 @@ def set_rls_context(
     if login_email is not None and auth_flow != "login":
         raise ValueError("login_email may only be set when auth_flow is 'login'.")
 
+    if register_email is not None and auth_flow != "register":
+        raise ValueError("register_email may only be set when auth_flow is 'register'.")
+
     normalized_user_id = ""
     normalized_auth_flow = ""
     normalized_login_email = ""
+    normalized_register_email = ""
 
     if user_id is not None:
         normalized_user_id = _validate_positive_user_id(user_id)
@@ -119,9 +138,13 @@ def set_rls_context(
             raise ValueError(f"Unsupported auth_flow: {auth_flow!r}")
         normalized_auth_flow = auth_flow
         if auth_flow == "login":
-            if not login_email or not login_email.strip():
-                raise ValueError("login_email is required when auth_flow is 'login'.")
-            normalized_login_email = login_email.strip().lower()
+            normalized_login_email = _normalize_email_context_value(
+                login_email, "login_email"
+            )
+        elif auth_flow == "register":
+            normalized_register_email = _normalize_email_context_value(
+                register_email, "register_email"
+            )
     else:
         raise ValueError("Either user_id or auth_flow must be provided.")
 
@@ -129,6 +152,7 @@ def set_rls_context(
         "current_user_id": normalized_user_id,
         "auth_flow": normalized_auth_flow,
         "login_email": normalized_login_email,
+        "register_email": normalized_register_email,
     }
     db.info[RLS_INFO_KEY] = context
 

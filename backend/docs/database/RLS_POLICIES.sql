@@ -130,6 +130,7 @@ ALTER TABLE public.click_events ENABLE ROW LEVEL SECURITY;
 --   app.current_user_id : validated JWT sub (positive INTEGER as text)
 --   app.auth_flow       : 'register' or 'login' (only in /auth/* routes)
 --   app.login_email     : normalized lower(btrim(email)) (only in /auth/login)
+--   app.register_email  : normalized lower(btrim(email)) (only in /auth/register)
 --
 -- NEVER use auth.uid(). NEVER interpolate values into SQL strings.
 -- NULLIF(current_setting(..., true), '')::integer safely evaluates to NULL
@@ -139,18 +140,9 @@ ALTER TABLE public.click_events ENABLE ROW LEVEL SECURITY;
 -- -----------------------------------------------------------------------------
 -- 4.1 Table: public.users
 -- -----------------------------------------------------------------------------
--- REVIEW FINDING (before applying to Supabase):
---   PostgreSQL evaluates FOR SELECT RLS policies on `INSERT ... RETURNING`.
---   With `users_select_self_or_login` below, `INSERT INTO public.users (...)
---   VALUES (...) RETURNING id` (used by SQLAlchemy in POST /auth/register and
---   by test_rls_isolation.sql line 86) will fail with SQLSTATE 42501 when only
---   `app.auth_flow = 'register'` is set. Before applying this file live, update
---   this SELECT policy to allow returning the just-inserted row (for example,
---   scoped to a normalized `app.register_email` setting) or use a minimal
---   SECURITY DEFINER registration helper, then re-run test_rls_isolation.sql.
---
 -- SELECT: authenticated user sees only their own row; login route can look up
--- exactly one matching normalized email row (prevents listing other users).
+-- exactly one matching normalized email row; register route can only return
+-- the newly inserted row matching app.register_email during INSERT ... RETURNING.
 CREATE POLICY users_select_self_or_login
 ON public.users
 FOR SELECT
@@ -162,9 +154,15 @@ USING (
         AND NULLIF(pg_catalog.current_setting('app.login_email', true), '') IS NOT NULL
         AND email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.login_email', true)))
     )
+    OR (
+        pg_catalog.current_setting('app.auth_flow', true) = 'register'
+        AND NULLIF(pg_catalog.current_setting('app.register_email', true), '') IS NOT NULL
+        AND email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.register_email', true)))
+    )
 );
 
--- INSERT: allowed only when backend explicitly marks transaction as register flow.
+-- INSERT: allowed only when backend explicitly marks transaction as register flow
+-- and scopes app.register_email to the exact normalized email being inserted.
 -- Email uniqueness across all accounts is enforced globally by uq_users_email
 -- (backend must catch SQLSTATE 23505 -> HTTP 409).
 CREATE POLICY users_insert_register
@@ -173,6 +171,8 @@ FOR INSERT
 TO linkpulse_app
 WITH CHECK (
     pg_catalog.current_setting('app.auth_flow', true) = 'register'
+    AND NULLIF(pg_catalog.current_setting('app.register_email', true), '') IS NOT NULL
+    AND email = pg_catalog.lower(pg_catalog.btrim(pg_catalog.current_setting('app.register_email', true)))
 );
 
 -- UPDATE: owner only (cannot change id to impersonate another user).

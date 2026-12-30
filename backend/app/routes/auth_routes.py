@@ -22,10 +22,11 @@ def register_user(
 ):
     normalized_email = user_data.email.strip().lower()
 
-    # Mark this transaction as an unauthenticated register flow for RLS.
-    # Duplicate detection relies on the global uq_users_email constraint
-    # because RLS hides other users' rows during registration.
-    set_rls_context(db, auth_flow="register")
+    # Mark this transaction as an unauthenticated register flow scoped strictly
+    # to the normalized email being created so INSERT ... RETURNING can only
+    # return the newly registered row. Duplicate detection relies on the global
+    # uq_users_email constraint because RLS hides other users' rows.
+    set_rls_context(db, auth_flow="register", register_email=normalized_email)
 
     new_user = User(
         email=normalized_email,

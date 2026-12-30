@@ -45,6 +45,7 @@ BEGIN
     PERFORM set_config('app.current_user_id', '', true);
     PERFORM set_config('app.auth_flow', '', true);
     PERFORM set_config('app.login_email', '', true);
+    PERFORM set_config('app.register_email', '', true);
 
     SELECT COUNT(*) INTO v_cnt FROM public.users;
     IF v_cnt <> 0 THEN RAISE EXCEPTION 'TEST 2 FAILED: users visible without context (%)', v_cnt; END IF;
@@ -81,17 +82,38 @@ DECLARE
     v_user_after    integer;
     v_failed        boolean;
 BEGIN
-    -- Register Alice & Bob (auth_flow = 'register')
+    -- Register Alice & Bob (auth_flow = 'register', scoped app.register_email)
     PERFORM set_config('app.auth_flow', 'register', true);
+    PERFORM set_config('app.register_email', 'alice@example.test', true);
     INSERT INTO public.users (email, hashed_password)
     VALUES ('alice@example.test', 'fake-bcrypt-hash-alice')
     RETURNING id INTO v_alice_id;
 
+    -- Confirm register_email scopes SELECT strictly to Alice (cannot see Bob yet)
+    SELECT COUNT(*) INTO v_cnt FROM public.users;
+    IF v_cnt <> 1 THEN RAISE EXCEPTION 'TEST 2b FAILED: register flow saw % users (expected 1)', v_cnt; END IF;
+
+    PERFORM set_config('app.register_email', 'bob@example.test', true);
     INSERT INTO public.users (email, hashed_password)
     VALUES ('bob@example.test', 'fake-bcrypt-hash-bob')
     RETURNING id INTO v_bob_id;
 
+    -- TEST 2c: Register flow for Bob cannot return Alice or insert a mismatched email
+    SELECT COUNT(*) INTO v_cnt FROM public.users WHERE email = 'alice@example.test';
+    IF v_cnt <> 0 THEN RAISE EXCEPTION 'TEST 2c FAILED: register flow for Bob saw Alice'; END IF;
+
+    v_failed := false;
+    BEGIN
+        INSERT INTO public.users (email, hashed_password)
+        VALUES ('mallory@example.test', 'fake-hash-mallory')
+        RETURNING id INTO v_cnt;
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_failed := true;
+    END;
+    IF NOT v_failed THEN RAISE EXCEPTION 'TEST 2d FAILED: mismatched register_email was allowed'; END IF;
+
     -- TEST 3: Email CHECK constraints (uppercase / ASCII spaces rejected)
+    PERFORM set_config('app.register_email', 'upper@example.test', true);
     v_failed := false;
     BEGIN
         INSERT INTO public.users (email, hashed_password)
@@ -101,6 +123,7 @@ BEGIN
     END;
     IF NOT v_failed THEN RAISE EXCEPTION 'TEST 3a FAILED: uppercase email was allowed'; END IF;
 
+    PERFORM set_config('app.register_email', 'space@example.test', true);
     v_failed := false;
     BEGIN
         INSERT INTO public.users (email, hashed_password)
@@ -111,6 +134,7 @@ BEGIN
     IF NOT v_failed THEN RAISE EXCEPTION 'TEST 3b FAILED: space-padded email was allowed'; END IF;
 
     -- TEST 4: Duplicate email rejected globally even under RLS
+    PERFORM set_config('app.register_email', 'alice@example.test', true);
     v_failed := false;
     BEGIN
         INSERT INTO public.users (email, hashed_password)
@@ -122,6 +146,7 @@ BEGIN
     RAISE NOTICE 'TEST 3-4 PASSED: email CHECK and global UNIQUE enforced';
 
     -- TEST 5: Login flow sees ONLY the single requested email row
+    PERFORM set_config('app.register_email', '', true);
     PERFORM set_config('app.auth_flow', 'login', true);
     PERFORM set_config('app.login_email', '  ALICE@Example.TEST  ', true);
     SELECT COUNT(*) INTO v_cnt FROM public.users;
@@ -131,6 +156,7 @@ BEGIN
     -- Clear auth flow flags and act as Alice
     PERFORM set_config('app.auth_flow', '', true);
     PERFORM set_config('app.login_email', '', true);
+    PERFORM set_config('app.register_email', '', true);
     PERFORM set_config('app.current_user_id', v_alice_id::text, true);
 
     INSERT INTO public.campaigns (user_id, name, description)
@@ -222,6 +248,9 @@ BEGIN
 
     -- TEST 11: Public redirect function works with NO user context (Option 2B)
     PERFORM set_config('app.current_user_id', '', true);
+    PERFORM set_config('app.auth_flow', '', true);
+    PERFORM set_config('app.login_email', '', true);
+    PERFORM set_config('app.register_email', '', true);
 
     SELECT status, destination_url INTO v_status, v_dest
     FROM public.resolve_and_record_click(
@@ -306,6 +335,9 @@ BEGIN
 
     -- TEST 15: Clearing context simulates pooled connection reuse -> 0 rows visible
     PERFORM set_config('app.current_user_id', '', true);
+    PERFORM set_config('app.auth_flow', '', true);
+    PERFORM set_config('app.login_email', '', true);
+    PERFORM set_config('app.register_email', '', true);
     SELECT COUNT(*) INTO v_cnt FROM public.urls;
     IF v_cnt <> 0 THEN RAISE EXCEPTION 'TEST 15 FAILED: URLs leaked after clearing context'; END IF;
     RAISE NOTICE 'TEST 15 PASSED: zero leakage after clearing transaction context';
