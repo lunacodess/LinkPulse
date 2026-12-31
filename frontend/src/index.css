@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@theme {
+  /* Core brand palette sampled from reference blueprint */
+  --color-forest-deep: #0b1c17;
+  --color-forest-footer: #081410;
+  --color-forest-dark: #0e1f1a;
+  --color-forest-hero: #0f241d;
+  --color-forest-journey: #0d1d18;
+  --color-forest-card: #152a23;
+  --color-forest-surface: #12251f;
+  --color-forest-pine: #153028;
+  --color-forest-emerald: #1f5041;
+  --color-forest-input: #172b24;
+
+  /* Light section surfaces */
+  --color-cream: #f7f6f1;
+  --color-sage: #e9eee9;
+  --color-sage-card: #f4f6f3;
+  --color-sage-slot: #dfe5df;
+  --color-sage-border: #d2dad2;
+
+  /* Accents */
+  --color-mint: #78b596;
+  --color-mint-soft: #8bc2a6;
+  --color-mint-bar: #72a991;
+  --color-mint-deep: #3d7762;
+  --color-coral: #e0a37c;
+  --color-coral-hover: #e7b18e;
+  --color-coral-muted: #c98f6b;
+
+  /* Ink & muted text */
+  --color-ink: #121a17;
+  --color-ink-muted: #4e5b54;
+  --color-ink-subtle: #6e7b74;
+  --color-mist: #e9f0ec;
+  --color-mist-muted: #a6b7af;
+  --color-mist-dim: #73887f;
+
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-forest-footer);
+    color: var(--color-mist);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    margin: 0;
+    overflow-x: hidden;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-mint);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .lp-btn-coral {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-coral px-5 py-3 text-[13.5px] font-semibold text-ink transition-colors hover:bg-coral-hover disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .lp-btn-outline-dark {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-white/[0.16] bg-white/[0.03] px-5 py-2.5 text-[13px] font-semibold text-mist transition-colors hover:border-white/30 hover:text-white;
+  }
+
+  .lp-pill-dark {
+    @apply inline-flex w-fit items-center gap-2.5 rounded-full border border-white/[0.11] bg-white/[0.03] px-3.5 py-1.5 font-mono text-[10px] tracking-[0.14em] text-mist-muted uppercase;
+  }
+
+  .lp-pill-coral {
+    @apply inline-flex w-fit items-center gap-2 rounded-full border border-coral/38 bg-coral/[0.06] px-3.5 py-1 text-[11px] font-medium text-coral;
+  }
+
+  .lp-card-dark {
+    @apply rounded-2xl border border-white/[0.1] bg-[#0f211b] shadow-[0_24px_60px_rgba(4,12,9,0.34)];
+  }
+
+  .lp-input-dark {
+    @apply w-full rounded-lg border border-white/[0.11] bg-forest-input px-4 py-3 text-[14px] text-mist placeholder:text-mist-dim/70 transition-colors focus:border-mint/60 focus:outline-none;
+  }
+
+  .lp-input-light {
+    @apply w-full rounded-lg border border-sage-border bg-white px-4 py-3 text-[14px] text-ink placeholder:text-ink-subtle/65 transition-colors focus:border-forest-emerald focus:outline-none;
+  }
+
+  .lp-step-badge {
+    @apply inline-flex shrink-0 items-center justify-center rounded-full border border-coral/35 bg-coral/[0.07] px-2.5 py-0.5 font-mono text-[10px] text-coral;
+  }
+
+  .hero-radial {
+    background:
+      radial-gradient(ellipse 52% 68% at 72% 52%, rgba(54, 112, 89, 0.28) 0%, rgba(15, 36, 29, 0) 72%),
+      linear-gradient(180deg, #0e221b 0%, #0f241d 60%, #0d1f19 100%);
+  }
+
+  .cta-radial {
+    background:
+      radial-gradient(ellipse 46% 64% at 50% 48%, rgba(44, 100, 79, 0.36) 0%, rgba(11, 28, 23, 0) 72%),
+      #0b1c17;
+  }
+
+  .security-final-pill {
+    background:
+      radial-gradient(ellipse 75% 90% at 32% 100%, rgba(224, 163, 124, 0.22) 0%, rgba(13, 31, 25, 0) 68%),
+      linear-gradient(180deg, #0d201a 0%, #0a1914 100%);
+  }
+}
