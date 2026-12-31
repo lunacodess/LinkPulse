@@ -1,13 +1,10 @@
 import { useState } from 'react'
 import { SplitRingMark } from '../components/BrandMark'
 import { CompactFooter } from '../components/CompactFooter'
-import { StatusBanner } from '../components/FormFields'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
 
 export function ForgotPasswordPage({ onNavigate }) {
   const [email, setEmail] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-  const [status, setStatus] = useState(null)
 
   const handleLinkClick = (event, route) => {
     event.preventDefault()
@@ -16,21 +13,6 @@ export function ForgotPasswordPage({ onNavigate }) {
 
   const handleSubmit = (event) => {
     event.preventDefault()
-    const trimmedEmail = email.trim()
-
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setStatus({
-        tone: 'error',
-        message: 'Please enter a valid email address.',
-      })
-      return
-    }
-
-    setSubmitted(true)
-    setStatus({
-      tone: 'success',
-      message: `If an account matches ${trimmedEmail}, a reset link will be sent once email delivery is connected to FastAPI.`,
-    })
   }
 
   return (
@@ -117,12 +99,11 @@ export function ForgotPasswordPage({ onNavigate }) {
                 id="forgot-heading"
                 className="mt-3 text-[1.6rem] leading-[1.12] font-bold tracking-[-0.025em] text-white sm:text-[1.75rem]"
               >
-                {submitted ? 'Check your inbox' : 'Reset your password'}
+                Not yet available
               </h2>
               <p className="mt-2 text-[13.5px] leading-[1.55] text-mist-muted">
-                {submitted
-                  ? 'We prepared a recovery preview for your email address.'
-                  : 'Enter the email linked to your LinkPulse account.'}
+                Password recovery requires backend email delivery and a reset
+                endpoint, which are not implemented in this API version.
               </p>
 
               <form onSubmit={handleSubmit} className="mt-7 space-y-5" noValidate>
@@ -138,21 +119,19 @@ export function ForgotPasswordPage({ onNavigate }) {
                     type="email"
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value)
-                      if (status) setStatus(null)
-                      if (submitted) setSubmitted(false)
-                    }}
+                    onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="lp-input-dark mt-2"
+                    disabled
+                    className="lp-input-dark mt-2 cursor-not-allowed opacity-60"
                   />
                 </div>
 
-                <StatusBanner status={status} surface="dark" />
-
-                <button type="submit" className="lp-btn-coral w-full">
-                  {submitted ? 'Resend reset link' : 'Send reset link'}
-                  <span aria-hidden="true">&rarr;</span>
+                <button
+                  type="submit"
+                  disabled
+                  className="lp-btn-coral w-full cursor-not-allowed opacity-55"
+                >
+                  Reset link unavailable
                 </button>
               </form>
 

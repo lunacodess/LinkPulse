@@ -94,10 +94,15 @@ export function Dashboard({
   user,
   links = [],
   campaigns = [],
+  summary = null,
+  loading = false,
+  error = null,
+  onRetry,
   onOpenLinkDetails,
+  onSignOut,
 }) {
   const [showWelcome, setShowWelcome] = useState(true)
-  const displayName = user?.name || 'test'
+  const displayName = user?.name || user?.email || 'User'
 
   const totalClicks = useMemo(
     () => links.reduce((sum, item) => sum + item.clicks, 0),
@@ -113,7 +118,7 @@ export function Dashboard({
     {
       id: 'total-links',
       label: 'Total Links',
-      value: String(links.length),
+      value: String(summary?.total_links ?? links.length),
       description: "Links you've created",
       accentBar: 'bg-mint',
       badgeClass: 'bg-mint/15 text-forest-emerald',
@@ -123,7 +128,7 @@ export function Dashboard({
     {
       id: 'total-clicks',
       label: 'Total Clicks',
-      value: String(totalClicks),
+      value: String(summary?.total_clicks ?? totalClicks),
       description: 'Total visits across your short links',
       accentBar: 'bg-coral',
       badgeClass: 'bg-coral/18 text-[#8d5232]',
@@ -133,7 +138,7 @@ export function Dashboard({
     {
       id: 'active-links',
       label: 'Active Links',
-      value: String(activeCount),
+      value: String(summary?.active_links ?? activeCount),
       description: 'Saved links available',
       accentBar: 'bg-mint',
       badgeClass: 'bg-mint/15 text-forest-emerald',
@@ -143,7 +148,7 @@ export function Dashboard({
     {
       id: 'campaigns-card',
       label: 'Campaigns',
-      value: String(campaigns.length),
+      value: String(summary?.campaigns?.length ?? campaigns.length),
       description: 'Grouped campaign collections',
       accentBar: 'bg-mint-deep',
       badgeClass: 'bg-forest-emerald/10 text-forest-emerald',
@@ -159,6 +164,7 @@ export function Dashboard({
         onNavigate={onNavigate}
         variant="dashboard"
         accountName={displayName}
+        onSignOut={onSignOut}
       />
 
       {showWelcome && (
@@ -231,6 +237,21 @@ export function Dashboard({
         {/* Cream Workspace Section */}
         <section className="px-5 pb-16 sm:px-6 sm:pb-24 lg:px-10">
           <div className="mx-auto -mt-12 max-w-[1120px] space-y-6">
+            {error && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-coral-muted/45 bg-coral/[0.12] px-4 py-3 text-[12.5px] text-[#7e3f1d]">
+                <span>{error}</span>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="rounded-md border border-coral-muted/45 bg-white px-3 py-1 font-mono text-[11px] font-semibold"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* 4 Stat Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:gap-5">
               {statCards.map((card) => (
@@ -334,6 +355,7 @@ export function Dashboard({
                   </h2>
                   <p className="mt-1 text-[12.5px] text-ink-subtle">
                     Your five most recently created links
+                    {summary ? ` · ${summary.window_clicks} clicks in the last 7 days` : ''}
                   </p>
                 </div>
 
@@ -347,7 +369,11 @@ export function Dashboard({
                 </button>
               </div>
 
-              {recentLinks.length === 0 ? (
+              {loading ? (
+                <div className="px-4 py-14 text-center font-mono text-[12px] text-ink-subtle">
+                  Loading your links...
+                </div>
+              ) : recentLinks.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-4 py-14 text-center sm:py-16">
                   <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-forest-dark text-mint shadow-[0_12px_28px_rgba(14,31,26,0.18)]">
                     <LinkGlyph className="h-6 w-6" />

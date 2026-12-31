@@ -1,14 +1,17 @@
 from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database.dependencies import is_unique_violation
+from app.models.campaign import Campaign
 from app.models.url import URL
 from app.models.user import User
-from app.schemas.url import URLCreate
+from app.schemas.url import BulkImportRequest, URLCreate, URLUpdate
 from app.services.analytics_service import extract_click_metadata, record_click
 from app.services.code_generator import generate_short_code
 
@@ -28,7 +31,39 @@ _RESOLVE_AND_RECORD_CLICK_SQL = text(
 )
 
 
+def serialize_url(url: URL) -> dict:
+    return {
+        "id": url.id,
+        "original_url": url.original_url,
+        "short_code": url.short_code,
+        "campaign_id": url.campaign_id,
+        "campaign_name": url.campaign.name if url.campaign else None,
+        "created_at": url.created_at,
+        "expires_at": url.expires_at,
+        "max_clicks": url.max_clicks,
+        "click_count": url.click_count,
+        "is_active": url.is_active,
+    }
+
+
+def _verify_owned_campaign(db: Session, campaign_id: Optional[int], current_user: User) -> Optional[Campaign]:
+    if campaign_id is None:
+        return None
+    campaign = (
+        db.query(Campaign)
+        .filter(Campaign.id == campaign_id, Campaign.user_id == current_user.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(
+            status_code=404,
+            detail="Campaign not found.",
+        )
+    return campaign
+
+
 def create_url(db: Session, url_data: URLCreate, current_user: User):
+    _verify_owned_campaign(db, url_data.campaign_id, current_user)
     max_attempts = 5
 
     for _ in range(max_attempts):
@@ -42,6 +77,7 @@ def create_url(db: Session, url_data: URLCreate, current_user: User):
             short_code=short_code,
             expires_at=url_data.expires_at,
             max_clicks=url_data.max_clicks,
+            campaign_id=url_data.campaign_id,
             user_id=current_user.id,
         )
 
@@ -76,10 +112,152 @@ def create_url(db: Session, url_data: URLCreate, current_user: User):
     )
 
 
-def get_user_urls(db: Session, current_user: User):
-    return db.query(URL).filter(
-        URL.user_id == current_user.id
-    ).order_by(URL.created_at.desc()).all()
+def get_user_urls(
+    db: Session,
+    current_user: User,
+    campaign_id: Optional[int] = None,
+):
+    query = (
+        db.query(URL)
+        .options(joinedload(URL.campaign))
+        .filter(URL.user_id == current_user.id)
+    )
+    if campaign_id is not None:
+        query = query.filter(URL.campaign_id == campaign_id)
+    return query.order_by(URL.created_at.desc()).all()
+
+
+def update_url(
+    db: Session,
+    short_code: str,
+    url_data: URLUpdate,
+    current_user: User,
+) -> URL:
+    url = (
+        db.query(URL)
+        .options(joinedload(URL.campaign))
+        .filter(URL.short_code == short_code, URL.user_id == current_user.id)
+        .first()
+    )
+    if not url:
+        raise HTTPException(
+            status_code=404,
+            detail="Short URL not found.",
+        )
+
+    fields = url_data.model_fields_set
+
+    if "original_url" in fields:
+        if url_data.original_url is None:
+            raise HTTPException(status_code=422, detail="Destination URL cannot be null.")
+        url.original_url = str(url_data.original_url)
+
+    if "campaign_id" in fields:
+        _verify_owned_campaign(db, url_data.campaign_id, current_user)
+        url.campaign_id = url_data.campaign_id
+
+    if "expires_at" in fields:
+        url.expires_at = url_data.expires_at
+
+    if "max_clicks" in fields:
+        url.max_clicks = url_data.max_clicks
+
+    if "is_active" in fields:
+        if url_data.is_active is None:
+            raise HTTPException(status_code=422, detail="is_active cannot be null.")
+        url.is_active = url_data.is_active
+
+    db.commit()
+    db.refresh(url)
+    # Reload campaign relationship if campaign_id changed
+    return (
+        db.query(URL)
+        .options(joinedload(URL.campaign))
+        .filter(URL.id == url.id, URL.user_id == current_user.id)
+        .one()
+    )
+
+
+def bulk_create_urls(
+    db: Session,
+    payload: BulkImportRequest,
+    current_user: User,
+) -> dict:
+    results = []
+    created_count = 0
+    duplicate_count = 0
+    invalid_count = 0
+    error_count = 0
+
+    for item in payload.items:
+        alias = item.custom_alias.strip() if item.custom_alias else None
+        alias = alias or None
+
+        try:
+            validated = URLCreate(
+                original_url=item.original_url.strip(),
+                custom_alias=alias,
+                campaign_id=item.campaign_id,
+            )
+        except ValidationError as exc:
+            first_error = exc.errors()[0].get("msg", "Invalid URL or alias.")
+            invalid_count += 1
+            results.append({
+                "row_number": item.row_number,
+                "original_url": item.original_url,
+                "short_code": alias,
+                "campaign_id": item.campaign_id,
+                "status": "invalid",
+                "detail": first_error,
+                "url": None,
+            })
+            continue
+
+        try:
+            created = create_url(db, validated, current_user)
+            created = (
+                db.query(URL)
+                .options(joinedload(URL.campaign))
+                .filter(URL.id == created.id, URL.user_id == current_user.id)
+                .one()
+            )
+            created_count += 1
+            results.append({
+                "row_number": item.row_number,
+                "original_url": created.original_url,
+                "short_code": created.short_code,
+                "campaign_id": created.campaign_id,
+                "status": "created",
+                "detail": "Imported successfully.",
+                "url": serialize_url(created),
+            })
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                duplicate_count += 1
+                row_status = "duplicate"
+            elif exc.status_code in (404, 422):
+                invalid_count += 1
+                row_status = "invalid"
+            else:
+                error_count += 1
+                row_status = "error"
+            results.append({
+                "row_number": item.row_number,
+                "original_url": str(validated.original_url),
+                "short_code": validated.custom_alias,
+                "campaign_id": validated.campaign_id,
+                "status": row_status,
+                "detail": str(exc.detail),
+                "url": None,
+            })
+
+    return {
+        "created_count": created_count,
+        "duplicate_count": duplicate_count,
+        "invalid_count": invalid_count,
+        "error_count": error_count,
+        "results": results,
+    }
 
 
 def deactivate_url(db: Session, short_code: str, current_user: User):

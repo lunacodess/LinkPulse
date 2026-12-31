@@ -8,6 +8,7 @@ import app.models  # noqa: F401  # Register all ORM models on Base.metadata
 from app.core.config import CORS_ORIGINS
 from app.database.connection import Base, engine, install_sqlite_triggers
 from app.routes.auth_routes import router as auth_router
+from app.routes.campaign_routes import router as campaign_router
 from app.routes.url_routes import router as url_router
 
 
@@ -43,11 +44,12 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth_router)
+app.include_router(campaign_router)
 app.include_router(url_router)
 
 

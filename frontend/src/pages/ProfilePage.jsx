@@ -1,28 +1,21 @@
-import { useState } from 'react'
 import { CompactFooter } from '../components/CompactFooter'
 import { StatusBanner } from '../components/FormFields'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
+
+const UNAVAILABLE_NOTICE = {
+  tone: 'info',
+  message:
+    'Not available yet: this backend does not expose a profile, password, or preferences endpoint. Details below come from GET /auth/me.',
+}
 
 export function ProfilePage({
   onNavigate,
   user,
   links,
-  onUpdateUser,
   onSignOut,
 }) {
-  const [name, setName] = useState(user?.name || 'test')
-  const [email, setEmail] = useState(user?.email || 'test@linkpulse.app')
-  const [aliasPrefix, setAliasPrefix] = useState('user/s/')
-  const [profileStatus, setProfileStatus] = useState(null)
-
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [securityStatus, setSecurityStatus] = useState(null)
-
-  const [weeklyDigest, setWeeklyDigest] = useState(true)
-  const [autoQr, setAutoQr] = useState(true)
-  const [defaultExpiry, setDefaultExpiry] = useState('never')
+  const name = user?.name || user?.email || 'User'
+  const email = user?.email || ''
 
   const initials = (name || 'U')
     .trim()
@@ -33,61 +26,14 @@ export function ProfilePage({
 
   const totalClicks = links.reduce((sum, item) => sum + item.clicks, 0)
 
-  const handleSaveProfile = (event) => {
-    event.preventDefault()
-    if (!name.trim() || !email.trim().includes('@')) {
-      setProfileStatus({
-        tone: 'error',
-        message: 'Please enter a valid display name and email address.',
-      })
-      return
-    }
-    onUpdateUser({ name: name.trim(), email: email.trim() })
-    setProfileStatus({
-      tone: 'success',
-      message: 'Profile details updated for this workspace session.',
-    })
-  }
-
-  const handlePasswordChange = (event) => {
-    event.preventDefault()
-    if (currentPassword.length < 6) {
-      setSecurityStatus({
-        tone: 'error',
-        message: 'Please enter your current password.',
-      })
-      return
-    }
-    if (newPassword.length < 8) {
-      setSecurityStatus({
-        tone: 'error',
-        message: 'New password must be at least 8 characters.',
-      })
-      return
-    }
-    if (newPassword !== confirmPassword) {
-      setSecurityStatus({
-        tone: 'error',
-        message: 'New passwords do not match.',
-      })
-      return
-    }
-    setCurrentPassword('')
-    setNewPassword('')
-    setConfirmPassword('')
-    setSecurityStatus({
-      tone: 'success',
-      message: 'Password updated (preview mode — connect FastAPI auth to persist).',
-    })
-  }
-
   return (
     <div className="flex min-h-screen flex-col bg-cream text-ink">
       <WorkspaceHeader
         currentRoute="/profile"
         onNavigate={onNavigate}
         variant="dashboard"
-        accountName={user?.name || 'test'}
+        accountName={name}
+        onSignOut={onSignOut}
       />
 
       <main className="flex-1">
@@ -105,7 +51,7 @@ export function ProfilePage({
               My Profile
             </h1>
             <p className="mt-2.5 text-[14.5px] leading-[1.55] text-mist-muted sm:text-[15.5px]">
-              Manage your workspace identity, password, and default link rules.
+              Your workspace identity and account details.
             </p>
           </div>
         </section>
@@ -121,7 +67,7 @@ export function ProfilePage({
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-[1.1rem] font-bold text-white">
-                    {name || 'test'}
+                    {name}
                   </p>
                   <p className="truncate font-mono text-[11.5px] text-mist-dim">
                     {email}
@@ -156,6 +102,12 @@ export function ProfilePage({
                 </div>
               </div>
 
+              {user?.createdAt && (
+                <p className="font-mono text-[11px] text-mist-dim">
+                  Member since {user.createdAt}
+                </p>
+              )}
+
               <div className="space-y-2.5">
                 <button
                   type="button"
@@ -177,16 +129,13 @@ export function ProfilePage({
 
             {/* Right Stacked Light Settings Cards */}
             <div className="space-y-6">
-              {/* Profile Details */}
-              <form
-                onSubmit={handleSaveProfile}
-                className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8"
-              >
+              {/* Profile Details (read-only) */}
+              <section className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8">
                 <h2 className="text-[1.1rem] font-bold text-ink">
                   Profile details
                 </h2>
                 <p className="mt-1 text-[13px] text-ink-muted">
-                  How your name and email appear across the workspace.
+                  Your registered account identity from the backend.
                 </p>
 
                 <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -195,17 +144,15 @@ export function ProfilePage({
                       htmlFor="profile-name"
                       className="block text-[12px] font-semibold text-ink"
                     >
-                      Full name
+                      Display name
                     </label>
                     <input
                       id="profile-name"
                       type="text"
                       value={name}
-                      onChange={(e) => {
-                        setName(e.target.value)
-                        if (profileStatus) setProfileStatus(null)
-                      }}
-                      className="lp-input-light mt-1.5 py-2.5"
+                      readOnly
+                      disabled
+                      className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-75"
                     />
                   </div>
                   <div>
@@ -219,52 +166,30 @@ export function ProfilePage({
                       id="profile-email"
                       type="email"
                       value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value)
-                        if (profileStatus) setProfileStatus(null)
-                      }}
-                      className="lp-input-light mt-1.5 py-2.5"
+                      readOnly
+                      disabled
+                      className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-75"
                     />
                   </div>
                 </div>
 
-                <div className="mt-4">
-                  <label
-                    htmlFor="profile-prefix"
-                    className="block text-[12px] font-semibold text-ink"
-                  >
-                    Default short path prefix
-                  </label>
-                  <input
-                    id="profile-prefix"
-                    type="text"
-                    value={aliasPrefix}
-                    onChange={(e) => setAliasPrefix(e.target.value)}
-                    className="lp-input-light mt-1.5 py-2.5 font-mono text-[13px]"
-                  />
-                </div>
+                <p className="mt-3 text-[12px] text-ink-subtle">
+                  Display names are derived from your registered email address.
+                </p>
 
                 <div className="mt-5">
-                  <StatusBanner status={profileStatus} surface="light" />
+                  <StatusBanner status={UNAVAILABLE_NOTICE} surface="light" />
                 </div>
+              </section>
 
-                <div className="mt-5">
-                  <button type="submit" className="lp-btn-coral py-2.5">
-                    Save changes
-                  </button>
-                </div>
-              </form>
-
-              {/* Change Password */}
-              <form
-                onSubmit={handlePasswordChange}
-                className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8"
-              >
+              {/* Change Password (unavailable) */}
+              <section className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8">
                 <h2 className="text-[1.1rem] font-bold text-ink">
                   Security &amp; password
                 </h2>
                 <p className="mt-1 text-[13px] text-ink-muted">
-                  Update your password to keep your links protected.
+                  Password changes require a backend endpoint that is not yet
+                  implemented.
                 </p>
 
                 <div className="mt-6 space-y-4">
@@ -278,10 +203,9 @@ export function ProfilePage({
                     <input
                       id="profile-current-pw"
                       type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Enter current password"
-                      className="lp-input-light mt-1.5 py-2.5"
+                      disabled
+                      placeholder="Unavailable"
+                      className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-60"
                     />
                   </div>
 
@@ -296,10 +220,9 @@ export function ProfilePage({
                       <input
                         id="profile-new-pw"
                         type="password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        className="lp-input-light mt-1.5 py-2.5"
+                        disabled
+                        placeholder="Unavailable"
+                        className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-60"
                       />
                     </div>
                     <div>
@@ -312,34 +235,36 @@ export function ProfilePage({
                       <input
                         id="profile-confirm-pw"
                         type="password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Repeat new password"
-                        className="lp-input-light mt-1.5 py-2.5"
+                        disabled
+                        placeholder="Unavailable"
+                        className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-60"
                       />
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-5">
-                  <StatusBanner status={securityStatus} surface="light" />
-                </div>
-
-                <div className="mt-5">
-                  <button type="submit" className="lp-btn-coral py-2.5">
+                  <button
+                    type="button"
+                    disabled
+                    className="lp-btn-coral cursor-not-allowed py-2.5 opacity-55"
+                  >
                     Update password
                   </button>
                 </div>
-              </form>
+              </section>
 
-              {/* Preferences */}
-              <div className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8">
+              {/* Preferences (unavailable) */}
+              <section className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)] sm:p-8">
                 <h2 className="text-[1.1rem] font-bold text-ink">
                   Workspace preferences
                 </h2>
+                <p className="mt-1 text-[13px] text-ink-muted">
+                  Planned settings &mdash; not persisted by the current backend.
+                </p>
 
                 <div className="mt-5 divide-y divide-ink/[0.08]">
-                  <label className="flex cursor-pointer items-center justify-between gap-4 py-4">
+                  <label className="flex cursor-not-allowed items-center justify-between gap-4 py-4 opacity-65">
                     <div>
                       <p className="text-[13.5px] font-semibold text-ink">
                         Weekly click summary
@@ -350,13 +275,12 @@ export function ProfilePage({
                     </div>
                     <input
                       type="checkbox"
-                      checked={weeklyDigest}
-                      onChange={(e) => setWeeklyDigest(e.target.checked)}
+                      disabled
                       className="h-4.5 w-4.5 accent-forest-emerald"
                     />
                   </label>
 
-                  <label className="flex cursor-pointer items-center justify-between gap-4 py-4">
+                  <label className="flex cursor-not-allowed items-center justify-between gap-4 py-4 opacity-65">
                     <div>
                       <p className="text-[13.5px] font-semibold text-ink">
                         Auto-prepare QR preview
@@ -367,13 +291,12 @@ export function ProfilePage({
                     </div>
                     <input
                       type="checkbox"
-                      checked={autoQr}
-                      onChange={(e) => setAutoQr(e.target.checked)}
+                      disabled
                       className="h-4.5 w-4.5 accent-forest-emerald"
                     />
                   </label>
 
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4 opacity-65">
                     <div>
                       <p className="text-[13.5px] font-semibold text-ink">
                         Default link expiry
@@ -383,9 +306,9 @@ export function ProfilePage({
                       </p>
                     </div>
                     <select
-                      value={defaultExpiry}
-                      onChange={(e) => setDefaultExpiry(e.target.value)}
-                      className="lp-input-light w-auto min-w-[160px] py-2 text-[13px]"
+                      disabled
+                      defaultValue="never"
+                      className="lp-input-light w-auto min-w-[160px] cursor-not-allowed py-2 text-[13px]"
                     >
                       <option value="never">Never expires</option>
                       <option value="30d">30 days</option>
@@ -394,7 +317,7 @@ export function ProfilePage({
                     </select>
                   </div>
                 </div>
-              </div>
+              </section>
             </div>
           </div>
         </section>

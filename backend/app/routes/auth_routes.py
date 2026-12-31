@@ -3,9 +3,14 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database.dependencies import get_db, is_unique_violation, set_rls_context
+from app.database.dependencies import (
+    get_current_user,
+    get_db,
+    is_unique_violation,
+    set_rls_context,
+)
 from app.models.user import User
-from app.schemas.auth import TokenResponse, UserRegister
+from app.schemas.auth import TokenResponse, UserProfileResponse, UserRegister
 from app.services.auth_service import (
     create_access_token,
     hash_password,
@@ -90,3 +95,10 @@ def login_user(
         "access_token": access_token,
         "token_type": "bearer",
     }
+
+
+@router.get("/me", response_model=UserProfileResponse)
+def get_authenticated_user_profile(
+    current_user: User = Depends(get_current_user),
+):
+    return current_user

@@ -1,36 +1,66 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CompactFooter } from '../components/CompactFooter'
 import { StatusBanner } from '../components/FormFields'
 import { QrPreview } from '../components/QrPreview'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
 import { buildShortUrl, isValidHttpUrl } from '../data/workspaceData'
+import { urlsApi } from '../lib/api'
 
 export function LinkDetailsPage({
   onNavigate,
   link,
   campaigns,
   onUpdateLink,
-  onOpenGate,
   accountName,
+  onSignOut,
 }) {
   const [destinationUrl, setDestinationUrl] = useState(
     link?.destinationUrl || ''
   )
-  const [campaign, setCampaign] = useState(
-    link?.campaign || campaigns[0]?.name || 'Spring launch'
+  const [campaignId, setCampaignId] = useState(
+    link?.campaignId != null ? String(link.campaignId) : ''
   )
-  const [tagsText, setTagsText] = useState((link?.tags || []).join(', '))
-  const [statusValue, setStatusValue] = useState(link?.status || 'active')
+  const [statusValue, setStatusValue] = useState(
+    link?.isActive ? 'active' : 'disabled'
+  )
   const [expiryDate, setExpiryDate] = useState(link?.expiryDate || '')
   const [clickLimit, setClickLimit] = useState(
     link?.clickLimit != null ? String(link.clickLimit) : ''
   )
-  const [passwordProtected, setPasswordProtected] = useState(
-    Boolean(link?.passwordProtected)
-  )
-  const [password, setPassword] = useState(link?.password || '')
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState(null)
+  const [linkAnalytics, setLinkAnalytics] = useState(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(
+    Boolean(link?.shortCode)
+  )
+  const [analyticsError, setAnalyticsError] = useState(null)
+
+  useEffect(() => {
+    const shortCode = link?.shortCode
+    if (!shortCode) return undefined
+
+    let active = true
+
+    urlsApi
+      .analytics(shortCode)
+      .then((data) => {
+        if (active) setLinkAnalytics(data)
+      })
+      .catch((err) => {
+        if (active) {
+          setLinkAnalytics(null)
+          setAnalyticsError(err?.message || 'Unable to load link analytics.')
+        }
+      })
+      .finally(() => {
+        if (active) setAnalyticsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [link?.shortCode])
 
   if (!link) {
     return (
@@ -40,6 +70,7 @@ export function LinkDetailsPage({
           onNavigate={onNavigate}
           variant="dashboard"
           accountName={accountName}
+          onSignOut={onSignOut}
         />
         <main className="flex flex-1 flex-col items-center justify-center px-5 py-20 text-center">
           <h1 className="text-[1.6rem] font-bold text-ink">No link selected</h1>
@@ -59,7 +90,7 @@ export function LinkDetailsPage({
     )
   }
 
-  const shortUrl = buildShortUrl(link.alias)
+  const shortUrl = buildShortUrl(link.shortCode)
 
   const handleCopy = async () => {
     try {
@@ -71,7 +102,7 @@ export function LinkDetailsPage({
     }
   }
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault()
     if (!isValidHttpUrl(destinationUrl)) {
       setFeedback({
@@ -80,28 +111,42 @@ export function LinkDetailsPage({
       })
       return
     }
-    const parsedLimit = clickLimit.trim()
-      ? Math.max(1, Number.parseInt(clickLimit, 10) || 0)
-      : null
 
-    onUpdateLink(link.id, {
-      destinationUrl: destinationUrl.trim(),
-      campaign,
-      tags: tagsText
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
-      status: statusValue,
-      expiryDate,
-      clickLimit: parsedLimit,
-      passwordProtected,
-      password: passwordProtected ? password : '',
-    })
+    let parsedLimit = null
+    if (clickLimit.trim()) {
+      parsedLimit = Number.parseInt(clickLimit, 10)
+      if (!Number.isInteger(parsedLimit) || parsedLimit <= 0) {
+        setFeedback({
+          tone: 'error',
+          message: 'Click limit must be a positive whole number.',
+        })
+        return
+      }
+    }
 
-    setFeedback({
-      tone: 'success',
-      message: 'Link rules and destination updated.',
-    })
+    setSaving(true)
+    setFeedback(null)
+    try {
+      await onUpdateLink(link.shortCode, {
+        original_url: destinationUrl.trim(),
+        campaign_id: campaignId ? Number(campaignId) : null,
+        is_active: statusValue === 'active',
+        expires_at: expiryDate ? `${expiryDate}T23:59:59Z` : null,
+        max_clicks: parsedLimit,
+      })
+
+      setFeedback({
+        tone: 'success',
+        message: 'Link rules and destination saved to the backend.',
+      })
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        message: err?.message || 'Could not save link changes.',
+      })
+    } finally {
+      setSaving(false)
+    }
   }
 
   const ruleChecks = [
@@ -114,11 +159,6 @@ export function LinkDetailsPage({
       label: 'Under click limit?',
       ok: !clickLimit || link.clicks < Number.parseInt(clickLimit, 10),
     },
-    {
-      label: 'Password gate',
-      ok: true,
-      note: passwordProtected ? 'Required' : 'Open',
-    },
   ]
 
   return (
@@ -128,6 +168,7 @@ export function LinkDetailsPage({
         onNavigate={onNavigate}
         variant="dashboard"
         accountName={accountName}
+        onSignOut={onSignOut}
       />
 
       <main className="flex-1">
@@ -153,7 +194,7 @@ export function LinkDetailsPage({
                       : 'border-coral/40 bg-coral/15 text-coral'
                   }`}
                 >
-                  {statusValue}
+                  {link.status}
                 </span>
               </div>
               <p className="mt-2 font-mono text-[12px] break-all text-mist-muted">
@@ -169,13 +210,14 @@ export function LinkDetailsPage({
               >
                 {copied ? 'Copied!' : 'Copy short URL'}
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenGate(link.id)}
-                className="lp-btn-coral py-2.5 text-[13px]"
+              <a
+                href={shortUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="lp-btn-outline-dark"
               >
-                Test Redirect Gate
-              </button>
+                Open redirect
+              </a>
             </div>
           </div>
         </section>
@@ -220,12 +262,13 @@ export function LinkDetailsPage({
                       </label>
                       <select
                         id="detail-campaign"
-                        value={campaign}
-                        onChange={(e) => setCampaign(e.target.value)}
+                        value={campaignId}
+                        onChange={(e) => setCampaignId(e.target.value)}
                         className="lp-input-light mt-1.5 py-2.5"
                       >
+                        <option value="">Unassigned</option>
                         {campaigns.map((camp) => (
-                          <option key={camp.id} value={camp.name}>
+                          <option key={camp.id} value={String(camp.id)}>
                             {camp.name}
                           </option>
                         ))}
@@ -234,17 +277,17 @@ export function LinkDetailsPage({
                     <div>
                       <label
                         htmlFor="detail-tags"
-                        className="block text-[12px] font-semibold text-ink"
+                        className="block text-[12px] font-semibold text-ink-subtle"
                       >
-                        Tags (comma-separated)
+                        Tags (not yet supported by backend)
                       </label>
                       <input
                         id="detail-tags"
                         type="text"
-                        value={tagsText}
-                        onChange={(e) => setTagsText(e.target.value)}
-                        placeholder="newsletter, spring"
-                        className="lp-input-light mt-1.5 py-2.5"
+                        disabled
+                        value=""
+                        placeholder="Requires backend schema support"
+                        className="lp-input-light mt-1.5 cursor-not-allowed py-2.5 opacity-60"
                       />
                     </div>
                   </div>
@@ -256,7 +299,7 @@ export function LinkDetailsPage({
                   Redirect rules
                 </h2>
                 <p className="mt-1 text-[13px] text-ink-muted">
-                  These checks run before any visitor is redirected.
+                  These checks run server-side before any visitor is redirected.
                 </p>
 
                 <div className="mt-6 grid gap-4 sm:grid-cols-3">
@@ -275,7 +318,6 @@ export function LinkDetailsPage({
                     >
                       <option value="active">Active</option>
                       <option value="disabled">Disabled</option>
-                      <option value="expired">Expired</option>
                     </select>
                   </div>
 
@@ -315,33 +357,20 @@ export function LinkDetailsPage({
                 </div>
 
                 <div className="mt-5 rounded-xl border border-sage-border bg-sage/55 p-4">
-                  <label className="flex cursor-pointer items-center justify-between gap-4">
+                  <div className="flex items-center justify-between gap-4">
                     <div>
                       <p className="text-[13px] font-semibold text-ink">
                         Password protection
                       </p>
                       <p className="text-[12px] text-ink-muted">
-                        Require visitors to enter a passphrase before redirect.
+                        Not yet supported by the current backend schema and
+                        redirect function.
                       </p>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={passwordProtected}
-                      onChange={(e) => setPasswordProtected(e.target.checked)}
-                      className="h-4.5 w-4.5 accent-forest-emerald"
-                    />
-                  </label>
-
-                  {passwordProtected && (
-                    <input
-                      type="text"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Set link passphrase"
-                      aria-label="Link passphrase"
-                      className="lp-input-light mt-3 py-2 font-mono text-[13px]"
-                    />
-                  )}
+                    <span className="rounded-full border border-sage-border bg-white px-2.5 py-0.5 font-mono text-[10px] text-ink-subtle">
+                      Unavailable
+                    </span>
+                  </div>
                 </div>
 
                 <div className="mt-5">
@@ -349,8 +378,12 @@ export function LinkDetailsPage({
                 </div>
 
                 <div className="mt-5 flex flex-wrap gap-3">
-                  <button type="submit" className="lp-btn-coral py-2.5">
-                    Save rules &amp; details
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="lp-btn-coral py-2.5 disabled:opacity-60"
+                  >
+                    {saving ? 'Saving...' : 'Save rules & details'}
                   </button>
                   <button
                     type="button"
@@ -370,10 +403,9 @@ export function LinkDetailsPage({
                 <p className="mt-1 mb-5 text-[12.5px] text-ink-muted">
                   Share this link on print materials and event badges.
                 </p>
-                <QrPreview value={shortUrl} alias={link.alias} />
+                <QrPreview alias={link.shortCode} />
               </div>
 
-              {/* Mini Control & Security Pipeline */}
               <div className="rounded-2xl bg-forest-emerald p-6 text-white shadow-[0_18px_40px_rgba(14,31,26,0.16)]">
                 <p className="font-mono text-[10px] tracking-[0.14em] text-mist/70 uppercase">
                   Redirect check preview
@@ -418,6 +450,61 @@ export function LinkDetailsPage({
                     </p>
                   </div>
                 </div>
+              </div>
+
+              {/* Per-link analytics from GET /urls/{short_code}/analytics */}
+              <div className="rounded-2xl border border-sage-border bg-[#fbfaf6] p-6 shadow-[0_14px_32px_rgba(14,31,26,0.06)]">
+                <p className="font-mono text-[10px] tracking-[0.14em] text-ink-subtle uppercase">
+                  Link analytics
+                </p>
+
+                {analyticsLoading ? (
+                  <p className="mt-4 font-mono text-[11.5px] text-ink-subtle">
+                    Loading click breakdown...
+                  </p>
+                ) : analyticsError ? (
+                  <p className="mt-4 text-[12px] text-[#8d5232]">
+                    {analyticsError}
+                  </p>
+                ) : (
+                  <>
+                    <p className="mt-3 font-mono text-[1.5rem] font-medium text-ink tabular-nums">
+                      {linkAnalytics?.total_clicks ?? link.clicks}
+                      <span className="ml-2 text-[11px] font-normal text-ink-subtle">
+                        total clicks
+                      </span>
+                    </p>
+
+                    {[
+                      {
+                        label: 'Top browser',
+                        value: linkAnalytics?.browsers?.[0]?.name,
+                      },
+                      {
+                        label: 'Top device',
+                        value: linkAnalytics?.devices?.[0]?.name,
+                      },
+                      {
+                        label: 'Top country',
+                        value: linkAnalytics?.countries?.[0]?.name,
+                      },
+                      {
+                        label: 'Top referrer',
+                        value: linkAnalytics?.referrers?.[0]?.name,
+                      },
+                    ].map((row) => (
+                      <div
+                        key={row.label}
+                        className="mt-3 flex items-center justify-between gap-3 border-t border-ink/[0.07] pt-3 text-[12px]"
+                      >
+                        <span className="text-ink-subtle">{row.label}</span>
+                        <span className="truncate font-medium text-ink">
+                          {row.value || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
               </div>
             </aside>
           </form>
