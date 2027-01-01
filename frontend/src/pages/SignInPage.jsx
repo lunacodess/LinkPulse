@@ -3,23 +3,25 @@ import { SplitRingMark } from '../components/BrandMark'
 import { CompactFooter } from '../components/CompactFooter'
 import { PasswordField, StatusBanner } from '../components/FormFields'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
+import { authApi } from '../lib/api'
 
-export function SignInPage({ onNavigate, onAuthSuccess }) {
+export function SignInPage({ onNavigate, onAuthSuccess, initialStatus = null }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [rememberMe, setRememberMe] = useState(false)
-  const [status, setStatus] = useState(null)
+  const [rememberMe, setRememberMe] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [status, setStatus] = useState(initialStatus)
 
   const handleLinkClick = (event, route) => {
     event.preventDefault()
     onNavigate(route)
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    const trimmedEmail = email.trim()
+    const normalizedEmail = email.trim().toLowerCase()
 
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
       setStatus({
         tone: 'error',
         message: 'Please enter a valid email address.',
@@ -27,22 +29,30 @@ export function SignInPage({ onNavigate, onAuthSuccess }) {
       return
     }
 
-    if (password.trim().length < 6) {
+    if (!password) {
       setStatus({
         tone: 'error',
-        message: 'Please enter your password (at least 6 characters).',
+        message: 'Please enter your password.',
       })
       return
     }
 
-    const derivedName = trimmedEmail.split('@')[0] || 'User'
-
-    if (onAuthSuccess) {
-      onAuthSuccess({ name: derivedName, email: trimmedEmail })
-      return
+    setSubmitting(true)
+    setStatus(null)
+    try {
+      const data = await authApi.login({ email: normalizedEmail, password })
+      await onAuthSuccess({
+        token: data.access_token,
+        rememberMe,
+      })
+    } catch (err) {
+      setStatus({
+        tone: 'error',
+        message: err?.message || 'Invalid email or password.',
+      })
+    } finally {
+      setSubmitting(false)
     }
-
-    onNavigate('/dashboard')
   }
 
   const handleForgotPassword = () => {
@@ -228,9 +238,13 @@ export function SignInPage({ onNavigate, onAuthSuccess }) {
 
                 <StatusBanner status={status} surface="dark" />
 
-                <button type="submit" className="lp-btn-coral w-full">
-                  Sign in
-                  <span aria-hidden="true">&rarr;</span>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="lp-btn-coral w-full disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submitting ? 'Signing in...' : 'Sign in'}
+                  {!submitting && <span aria-hidden="true">&rarr;</span>}
                 </button>
               </form>
 

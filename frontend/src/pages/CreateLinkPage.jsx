@@ -3,8 +3,12 @@ import { LinkGlyph } from '../components/BrandMark'
 import { CompactFooter } from '../components/CompactFooter'
 import { StatusBanner } from '../components/FormFields'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
-
-const BASE_SHORT_DOMAIN = 'https://linkpulse-es6s.onrender.com/user/s/'
+import {
+  buildShortUrl,
+  isValidAlias,
+  isValidHttpUrl,
+  sanitizeAlias,
+} from '../data/workspaceData'
 
 const HOW_IT_WORKS_STEPS = [
   {
@@ -15,47 +19,41 @@ const HOW_IT_WORKS_STEPS = [
   {
     number: '02',
     title: 'Choose your alias',
-    description: 'Create a short, memorable name for your link.',
+    description: 'Create a short, memorable name or leave blank to auto-generate.',
   },
   {
     number: '03',
     title: 'Share your link',
-    description: 'Your short URL points visitors to your original destination.',
+    description: 'Your short URL redirects visitors via the LinkPulse API.',
   },
 ]
 
-function sanitizeAlias(raw) {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-}
-
-function isValidHttpUrl(value) {
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-  } catch {
-    return false
-  }
-}
-
-export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) {
+export function CreateLinkPage({
+  onNavigate,
+  campaigns = [],
+  accountName = '',
+  onCreateLink,
+  onOpenLinkDetails,
+  onSignOut,
+}) {
   const [destinationUrl, setDestinationUrl] = useState('')
   const [customAlias, setCustomAlias] = useState('')
+  const [campaignId, setCampaignId] = useState('')
+  const [expiryDate, setExpiryDate] = useState('')
+  const [clickLimit, setClickLimit] = useState('')
   const [showPreview, setShowPreview] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [status, setStatus] = useState(null)
-  const [createdLinkId, setCreatedLinkId] = useState(null)
+  const [createdLink, setCreatedLink] = useState(null)
 
   const cleanedAlias = useMemo(
     () => sanitizeAlias(customAlias),
     [customAlias]
   )
 
-  const previewUrl = `${BASE_SHORT_DOMAIN}${cleanedAlias || 'your-custom-name'}`
+  const activeCode = createdLink?.shortCode || cleanedAlias || 'auto-generated'
+  const previewUrl = buildShortUrl(activeCode)
 
   const handleCopyPreview = async () => {
     try {
@@ -70,7 +68,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
     }
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
     const trimmedUrl = destinationUrl.trim()
 
@@ -83,22 +81,54 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
       return
     }
 
-    const finalSlug =
-      cleanedAlias || `link-${Math.floor(1000 + Math.random() * 9000)}`
-    const finalUrl = `${BASE_SHORT_DOMAIN}${finalSlug}`
-
-    if (onCreateLink) {
-      const created = onCreateLink({
-        alias: finalSlug,
-        destinationUrl: trimmedUrl,
+    if (customAlias.trim() && !isValidAlias(cleanedAlias)) {
+      setStatus({
+        tone: 'error',
+        message:
+          'Custom alias must be 3 to 20 characters (letters, numbers, _ or -).',
       })
-      setCreatedLinkId(created?.id || null)
+      return
     }
 
-    setStatus({
-      tone: 'success',
-      message: `Short link created: ${finalUrl}`,
-    })
+    let parsedMaxClicks = null
+    if (clickLimit.trim()) {
+      parsedMaxClicks = Number.parseInt(clickLimit, 10)
+      if (!Number.isInteger(parsedMaxClicks) || parsedMaxClicks <= 0) {
+        setStatus({
+          tone: 'error',
+          message: 'Click limit must be a positive whole number.',
+        })
+        return
+      }
+    }
+
+    const payload = {
+      original_url: trimmedUrl,
+      custom_alias: customAlias.trim() ? cleanedAlias : undefined,
+      campaign_id: campaignId ? Number(campaignId) : undefined,
+      expires_at: expiryDate ? `${expiryDate}T23:59:59Z` : undefined,
+      max_clicks: parsedMaxClicks ?? undefined,
+    }
+
+    setSubmitting(true)
+    setStatus(null)
+    setCreatedLink(null)
+
+    try {
+      const created = await onCreateLink(payload)
+      setCreatedLink(created)
+      setStatus({
+        tone: 'success',
+        message: `Short link created: ${buildShortUrl(created.shortCode)}`,
+      })
+    } catch (err) {
+      setStatus({
+        tone: 'error',
+        message: err?.message || 'Could not create short link.',
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -106,11 +136,13 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
       <WorkspaceHeader
         currentRoute="/create"
         onNavigate={onNavigate}
-        variant="workspace"
+        variant="dashboard"
+        accountName={accountName}
+        onSignOut={onSignOut}
       />
 
       <main className="flex-1">
-        {/* Top Hero Band matching homepage dark green header cadence */}
+        {/* Top Hero Band */}
         <section className="hero-radial px-5 pt-10 pb-20 sm:px-6 sm:pt-12 sm:pb-24 lg:px-10">
           <div className="mx-auto flex max-w-[1120px] flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -143,9 +175,8 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
         {/* Cream Workspace Section housing the main Create Link card */}
         <section className="px-5 pb-16 sm:px-6 sm:pb-24 lg:px-10">
           <div className="mx-auto -mt-12 max-w-[1120px] overflow-hidden rounded-[22px] border border-sage-border bg-[#fbfaf6] shadow-[0_24px_60px_rgba(14,31,26,0.12)]">
-            {/* Dark banner header echoing homepage Hero card */}
+            {/* Dark banner header */}
             <div className="relative overflow-hidden bg-forest-dark px-6 py-8 sm:px-10 sm:py-10">
-              {/* Subtle concentric ring ornament matching HeroLinkIllustration */}
               <div
                 className="pointer-events-none absolute -top-20 -right-20 hidden h-[280px] w-[280px] rounded-full border border-white/[0.06] sm:block"
                 aria-hidden="true"
@@ -164,13 +195,14 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                   Long link. <span className="text-mint">Short identity.</span>
                 </h2>
                 <p className="mt-2.5 text-[13.5px] leading-[1.6] text-mist-muted sm:text-[14.5px]">
-                  Add your destination, choose a custom name, and create a short
-                  link that is easy to remember.
+                  Add your destination, choose a custom name (or let LinkPulse
+                  generate a Base62 code), and optionally assign a campaign and
+                  redirect limits.
                 </p>
               </div>
             </div>
 
-            {/* Two-column body: Form (left) + How it works & example (right) */}
+            {/* Two-column body */}
             <div className="grid lg:grid-cols-[1.28fr_0.72fr]">
               {/* Left: Link Details Form */}
               <div className="p-6 sm:p-9 lg:p-10">
@@ -192,24 +224,6 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                       htmlFor="create-destination-url"
                       className="flex items-center gap-2 text-[12.5px] font-semibold text-ink"
                     >
-                      <span
-                        className="inline-flex h-4 w-4 items-center justify-center text-coral-muted"
-                        aria-hidden="true"
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-3.5 w-3.5"
-                        >
-                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                          <polyline points="15 3 21 3 21 9" />
-                          <line x1="10" y1="14" x2="21" y2="3" />
-                        </svg>
-                      </span>
                       Destination URL
                     </label>
                     <input
@@ -225,7 +239,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                       className="lp-input-light mt-2"
                     />
                     <p className="mt-1.5 text-[12px] text-ink-subtle">
-                      Paste the complete web address you want to share.
+                      Must be a public http:// or https:// address.
                     </p>
                   </div>
 
@@ -235,24 +249,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                       htmlFor="create-custom-alias"
                       className="flex items-center gap-2 text-[12.5px] font-semibold text-ink"
                     >
-                      <span
-                        className="inline-flex h-4 w-4 items-center justify-center text-coral-muted"
-                        aria-hidden="true"
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-3.5 w-3.5"
-                        >
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                        </svg>
-                      </span>
-                      Custom alias
+                      Custom alias (optional)
                     </label>
                     <div className="mt-2 flex overflow-hidden rounded-lg border border-sage-border bg-white focus-within:border-forest-emerald">
                       <span
@@ -268,6 +265,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                         value={customAlias}
                         onChange={(e) => {
                           setCustomAlias(e.target.value)
+                          setCreatedLink(null)
                           if (status) setStatus(null)
                         }}
                         placeholder="my-favorite-song"
@@ -275,9 +273,68 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                       />
                     </div>
                     <p className="mt-1.5 text-[12px] text-ink-subtle">
-                      Choose a unique name. If it&apos;s already taken,
-                      you&apos;ll need another one.
+                      Case-sensitive, 3&ndash;20 chars (A&ndash;Z, a&ndash;z,
+                      0&ndash;9, _ or -). Leave blank for an auto-generated code.
                     </p>
+                  </div>
+
+                  {/* Optional Campaign, Expiry, Click Limit */}
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label
+                        htmlFor="create-campaign"
+                        className="block text-[12px] font-semibold text-ink"
+                      >
+                        Campaign
+                      </label>
+                      <select
+                        id="create-campaign"
+                        value={campaignId}
+                        onChange={(e) => setCampaignId(e.target.value)}
+                        className="lp-input-light mt-1.5 py-2.5 text-[13px]"
+                      >
+                        <option value="">Unassigned</option>
+                        {campaigns.map((camp) => (
+                          <option key={camp.id} value={camp.id}>
+                            {camp.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-expiry"
+                        className="block text-[12px] font-semibold text-ink"
+                      >
+                        Expiry date
+                      </label>
+                      <input
+                        id="create-expiry"
+                        type="date"
+                        value={expiryDate}
+                        onChange={(e) => setExpiryDate(e.target.value)}
+                        className="lp-input-light mt-1.5 py-2.5 text-[13px]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="create-limit"
+                        className="block text-[12px] font-semibold text-ink"
+                      >
+                        Click limit
+                      </label>
+                      <input
+                        id="create-limit"
+                        type="number"
+                        min="1"
+                        value={clickLimit}
+                        onChange={(e) => setClickLimit(e.target.value)}
+                        placeholder="Unlimited"
+                        className="lp-input-light mt-1.5 py-2.5 text-[13px]"
+                      />
+                    </div>
                   </div>
 
                   {/* Live Short Link Preview Box */}
@@ -331,7 +388,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
 
                   <StatusBanner status={status} surface="light" />
 
-                  {createdLinkId && (
+                  {createdLink && (
                     <div className="flex flex-wrap gap-2.5">
                       <button
                         type="button"
@@ -344,7 +401,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                         type="button"
                         onClick={() =>
                           onOpenLinkDetails
-                            ? onOpenLinkDetails(createdLinkId)
+                            ? onOpenLinkDetails(createdLink.id)
                             : onNavigate('/link-details')
                         }
                         className="rounded-lg border border-mint-deep/35 bg-mint/15 px-4 py-2 text-[12.5px] font-semibold text-forest-dark transition-colors hover:bg-mint/25"
@@ -355,9 +412,13 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                   )}
 
                   <div className="space-y-3 pt-1">
-                    <button type="submit" className="lp-btn-coral w-full py-3.5">
-                      Create short link
-                      <span aria-hidden="true">&rarr;</span>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="lp-btn-coral w-full py-3.5 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {submitting ? 'Creating short link...' : 'Create short link'}
+                      {!submitting && <span aria-hidden="true">&rarr;</span>}
                     </button>
 
                     <p className="flex items-center justify-center gap-1.5 text-center text-[12px] text-ink-subtle">
@@ -373,13 +434,13 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                       >
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
                       </svg>
-                      Make sure your destination URL is correct.
+                      Destination URLs are validated server-side for safety.
                     </p>
                   </div>
                 </form>
               </div>
 
-              {/* Right: How it works + Dark Example Transformation Card */}
+              {/* Right: How it works + Dark Example Card */}
               <aside className="flex flex-col justify-between gap-8 border-t border-sage-border bg-sage p-6 sm:p-9 lg:border-t-0 lg:border-l">
                 <div>
                   <h3 className="text-[1.05rem] font-bold tracking-[-0.015em] text-ink">
@@ -408,7 +469,6 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                   </ol>
                 </div>
 
-                {/* Dark Example Card mirroring homepage "The Problem" card */}
                 <div className="rounded-2xl bg-forest-dark p-5 text-mist shadow-[0_18px_40px_rgba(14,31,26,0.16)]">
                   <div className="space-y-3.5">
                     <div>
@@ -416,7 +476,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                         Original URL
                       </p>
                       <p className="mt-1 font-mono text-[11.5px] break-all text-mist-muted">
-                        https://www.youtube.com/watch?v=abc123
+                        https://www.example.com/articles/launch
                       </p>
                     </div>
 
@@ -425,7 +485,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                         Custom alias
                       </p>
                       <p className="mt-1 font-mono text-[12px] font-medium text-white">
-                        my-favorite-song
+                        my-launch-link
                       </p>
                     </div>
 
@@ -434,7 +494,7 @@ export function CreateLinkPage({ onNavigate, onCreateLink, onOpenLinkDetails }) 
                         Result
                       </p>
                       <div className="mt-2 rounded-lg border border-coral/40 bg-[#172620] px-3 py-2 font-mono text-[11px] font-medium break-all text-coral">
-                        https://linkpulse-es6s.onrender.com/user/s/my-favorite-song
+                        {buildShortUrl('my-launch-link')}
                       </div>
                     </div>
                   </div>

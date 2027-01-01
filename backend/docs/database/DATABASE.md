@@ -217,24 +217,47 @@ See [`RLS_POLICIES.sql`](./RLS_POLICIES.sql) for the full proposed SQL (commente
 
 ---
 
-## 8. Backend & SQLAlchemy Alignment Plan *(Requires Elissa's Approval — Not Yet Modified)*
+## 8. Backend & SQLAlchemy Alignment Status
 
-No shared backend files were modified in this PR. The table below documents the exact changes needed once approved by Elissa:
+The FastAPI backend integration is implemented on branch `feature/backend-rls-integration`. Live Supabase DDL/RLS application and Alembic rollout remain pending owner execution.
 
-| File | Current State | Proposed Change | Owner |
-|---|---|---|---|
-| `backend/app/database/dependencies.py` | `get_current_user()` queries `users` without RLS context; no `after_begin` hook | Add `set_rls_context()` (`db.info["rls"]` + `set_config(..., true)` guarded to PostgreSQL), attach `after_begin` listener executing on `connection`, call `set_rls_context(db, user_id=...)` **before** querying `User`, validate `int(user_id) > 0`, clear `db.info` in `get_db()` `finally:` | **Elissa** |
-| `backend/app/routes/auth_routes.py` | No `.strip().lower()` on `email` (lines 23, 33, 54); `IntegrityError` not caught on `/register`; relies on pre-`SELECT` | Normalize `email.strip().lower()` on register & login; set `auth_flow='register'` / `auth_flow='login' + login_email`; catch Psycopg 3 `sqlstate == "23505"` (`uq_users_email`) → HTTP `409` | **Elissa** |
-| `backend/app/services/url_service.py` | `create_url()` re-queries `urls` after `IntegrityError` (returns `500` under RLS!); `get_original_url()` uses non-atomic Python read-modify-write | Detect `23505` / `uq_urls_short_code` directly in `except IntegrityError:` (409 for custom alias, retry for random code); call `public.resolve_and_record_click(...)` for redirects and `db.commit()` before raising `410` | **Elissa** |
-| `backend/app/services/analytics_service.py` | Geo-IP HTTP lookup (`ipapi.co`) runs inside DB transaction; `referrer` not populated | Move `ipapi.co` lookup **outside/before** DB call so `FOR UPDATE` lock is never held during HTTP timeout; optionally read `request.headers.get("referer")` | **Elissa** |
-| `backend/app/models/user.py` | Missing `updated_at`, `CHECK` constraints, `relationship()`; redundant `index=True` on `id`/`email` | Add `updated_at`, dialect-aware `CHECK` (`btrim` on PG / `trim` on SQLite), `relationship()` with `passive_deletes=True`; remove redundant `index=True` | Nourhane + Elissa |
-| `backend/app/models/campaign.py` *(new)* | Does not exist | Create `Campaign` model with `fk_campaigns_user_id`, `uq_campaigns_user_id_name`, `uq_campaigns_id_user_id`, `ck_campaigns_name_not_blank`, `updated_at`, and `urls` relationship with **`passive_deletes="all"`** | Nourhane + Elissa |
-| `backend/app/models/url.py` | Missing `campaign_id`, `ondelete`, `CHECK`, `NOT NULL`/`server_default`, `relationship()`; redundant `index=True` | Add `campaign_id`, composite FK (`SET NULL (campaign_id)` on PG; `BEFORE DELETE` trigger on SQLite tests), `CHECK` constraints, `NOT NULL`/`server_default`, `relationship()` with explicit `foreign_keys` and `overlaps`, 2 composite indexes; remove redundant `index=True` | Nourhane + Elissa |
-| `backend/app/models/click_event.py` | Missing `referrer`, `ondelete="CASCADE"`, `NOT NULL`/`server_default`; redundant `index=True` | Add `referrer`, `ondelete="CASCADE"`, `NOT NULL`/`server_default`, `ix_click_events_url_id_clicked_at`, `relationship()`; remove redundant `index=True` | Nourhane + Elissa |
-| `backend/app/models/__init__.py` | Empty | Export `User`, `Campaign`, `URL`, `ClickEvent` so Alembic sees all models in `Base.metadata` | Nourhane + Elissa |
-| `backend/app/database/connection.py` | Does not load `backend/.env`; no `pool_pre_ping`; no `naming_convention` | Load `backend/.env` directly (without importing `config.py`, which requires `SECRET_KEY`), add `pool_pre_ping=True` for non-SQLite, attach `MetaData(naming_convention=...)` to `Base` | Nourhane + Elissa |
-| `backend/main.py` | Calls `Base.metadata.create_all(bind=engine)` at import time (line 31) | Keep temporarily until Alembic is tested; consider moving into `lifespan` or gating via env flag so `import main` never touches a real database | **Elissa** |
-| `backend/requirements.txt` | `psycopg==3.3.11` & `psycopg-binary==3.3.11` already present; `alembic` missing; local uncommitted `uvloop` Windows fix exists | Add `alembic` once approved | Nourhane + Elissa |
+| File | Status | Implemented Change |
+|---|---|---|
+| `backend/app/database/connection.py` | **Done** | Loads `backend/.env` without importing `config.py`, normalizes `postgres://` / `postgresql://` to `postgresql+psycopg://`, sets `pool_pre_ping=True` for PostgreSQL, attaches `NAMING_CONVENTION` `MetaData`, enables `PRAGMA foreign_keys=ON` for SQLite, and provides cross-dialect `btrim` and SQLite trigger helper. |
+| `backend/app/database/dependencies.py` | **Done** | Implements `set_rls_context()`, `clear_rls_context()`, `apply_rls_context_to_connection()`, global `Session` `after_begin` hook (`pg_catalog.set_config(..., true)` for all 4 GUCs — `current_user_id`, `auth_flow`, `login_email`, `register_email` — in 1 round-trip), `is_unique_violation()` (Psycopg 3 `23505` + `diag.constraint_name` / SQLite), strict validation, and `get_db()` cleanup in `finally:`. |
+| `backend/app/routes/auth_routes.py` | **Done** | Applies `.strip().lower()` on register & login, sets `auth_flow='register'` + `register_email` or `auth_flow='login'` + `login_email`, removes pre-`SELECT` race/RLS gap on register, flushes to capture `id`/`email` without a post-commit `db.refresh()`, and maps `uq_users_email` (`23505`) to HTTP `409`. |
+| `backend/app/services/analytics_service.py` | **Done** | Splits `extract_click_metadata()` (User-Agent, optional `referer`, and `ipapi.co` lookup) so external HTTP runs **before** any DB transaction/row lock; truncates metadata fields to `100` chars. |
+| `backend/app/services/url_service.py` | **Done** | Handles `uq_urls_short_code` (`23505`) directly in `create_url()` (409 for custom alias, retry for generated Base62); integrates `public.resolve_and_record_click()` on PostgreSQL (commits before returning `302` or raising `410` on `'expired'`/`'limit_reached'`) and returns only the destination URL string. |
+| `backend/app/routes/url_routes.py` | **Done** | Redirect handler consumes the destination URL string directly without exposing private `URL` columns; ownership checks preserved on stats/analytics/QR/delete. |
+| `backend/app/models/user.py` | **Done** | Added `updated_at`, `uq_users_email`, `ck_users_email_lowercase`, dialect-aware `ck_users_email_trimmed` (`btrim` / `trim(x, ' ')`), `campaigns`/`urls` relationships with `passive_deletes=True`; removed redundant `index=True`. |
+| `backend/app/models/campaign.py` *(new)* | **Done** | Added `Campaign` matching `schema.sql` (`fk_campaigns_user_id`, `uq_campaigns_user_id_name`, `uq_campaigns_id_user_id`, `ck_campaigns_name_not_blank`, `updated_at`, `urls` with `passive_deletes="all"`). Campaign API routes are intentionally not added yet. |
+| `backend/app/models/url.py` | **Done** | Added `campaign_id`, composite FK (`ON DELETE SET NULL (campaign_id)` on PG; SQLite trigger fallback), `CHECK` constraints, `NOT NULL`/`server_default`, explicit `foreign_keys`/`overlaps`, and both composite indexes; removed redundant `index=True`. |
+| `backend/app/models/click_event.py` | **Done** | Added `referrer`, `ondelete="CASCADE"`, `NOT NULL`/`server_default`, `ix_click_events_url_id_clicked_at`, and `url` relationship; removed redundant `index=True`. |
+| `backend/app/models/__init__.py` | **Done** | Exports `User`, `Campaign`, `URL`, `ClickEvent` so `Base.metadata` always includes all 4 tables. |
+| `backend/main.py` | **Done** | Moved optional `Base.metadata.create_all()` into FastAPI `lifespan` and disabled it automatically for PostgreSQL (`AUTO_CREATE_TABLES=false` default on non-SQLite). Zero DB side effects on import. |
+| `backend/requirements.txt` | **Pending** | `psycopg==3.3.11` & `psycopg-binary==3.3.11` are already installed; add `alembic` when configuring live migrations. |
+
+### Trust Boundary & Security Review Notes
+- **Custom session variable trust boundary:** `app.current_user_id`, `app.auth_flow`, `app.login_email`, and `app.register_email` are **not** tamper-proof against a caller holding PostgreSQL credentials. They provide defense-in-depth against missing `WHERE user_id = ...` bugs inside FastAPI. Only the trusted FastAPI backend may possess `linkpulse_app` credentials (never browsers, mobile clients, or `VITE_*` env vars).
+- **`SECURITY DEFINER` review (`resolve_and_record_click`):** Fixed `SET search_path = pg_catalog, public, pg_temp` (putting `pg_temp` last blocks temp-table shadowing), all table/function references are schema-qualified, and `REVOKE ALL ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO linkpulse_app;` restricts execution strictly to the runtime role.
+- **`INSERT ... RETURNING` fix in `RLS_POLICIES.sql`:** `users_select_self_or_login` and `users_insert_register` are now scoped to `app.register_email` during `auth_flow = 'register'` so `INSERT ... RETURNING` can only insert and return the exact normalized email being registered. Run `test_rls_isolation.sql` and `test_postgresql_rls_isolation_integration` on a disposable PostgreSQL 15+ instance before applying these policies to Supabase.
+
+### Backend Runtime Setup (Production / Supabase)
+1. Run [`verify_supabase.sql`](./verify_supabase.sql) (read-only) in Supabase SQL Editor.
+2. Create `linkpulse_app` (`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOINHERIT`, `NOBYPASSRLS`) and apply the reviewed grants, Option 2A policies (with the `INSERT ... RETURNING` fix above), and Option 2B `resolve_and_record_click()` function.
+3. Configure `backend/.env` locally (never commit):
+   - `DATABASE_URL=postgresql+psycopg://linkpulse_app.<project-ref>:<password>@<session-pooler-host>:5432/postgres?sslmode=require`
+   - `AUTO_CREATE_TABLES=false`
+   - `SECRET_KEY=<strong-random-secret>`
+4. Keep the `postgres` owner role strictly for DDL / future Alembic migrations — never for FastAPI runtime.
+5. Start the API from `backend/`: `uvicorn main:app --host 0.0.0.0 --port 8000`
+
+### Running Tests Safely
+- **Local unit + API + schema tests (in-memory SQLite, never touches Supabase):**
+  `backend/.venv/bin/pytest -v`
+- **Optional live PostgreSQL RLS integration test (disposable DB only, `linkpulse_app` role):**
+  `TEST_DATABASE_URL="postgresql+psycopg://linkpulse_app:<pw>@<disposable-host>:5432/linkpulse_test" backend/.venv/bin/pytest -v tests/test_rls_integration.py`
+  The test refuses to run if `TEST_DATABASE_URL` equals `DATABASE_URL`.
 
 ### Responsibility Split (Database vs Backend vs Supabase Admin)
 

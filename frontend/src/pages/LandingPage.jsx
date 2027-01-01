@@ -36,7 +36,7 @@ const JOURNEY_STEPS = [
     number: '02',
     title: 'Control',
     description:
-      'Configure applicable rules: expiry, click limits and password protection.',
+      'Configure applicable rules: expiry dates and click limits.',
     dimmed: false,
   },
   {
@@ -60,7 +60,6 @@ const SECURITY_CHECKS = [
   { label: 'Status active?', isFinal: false },
   { label: 'Not expired?', isFinal: false },
   { label: 'Under click limit?', isFinal: false },
-  { label: 'Password OK?', isFinal: false },
   { label: 'Redirect + log click', isFinal: true },
 ]
 
@@ -73,7 +72,7 @@ const USE_CASES = [
   {
     number: '02',
     title: 'Product & content sharing',
-    description: 'Share clean links with expiry or password where needed.',
+    description: 'Share clean links with expiry dates or click limits where needed.',
   },
   {
     number: '03',
@@ -368,8 +367,7 @@ export function LandingPage({ onNavigate }) {
                   Rules and access
                 </h3>
                 <p className="mt-2.5 text-[13px] leading-[1.58] text-ink-muted">
-                  Expiry dates, click limits and password protection drive the
-                  redirect.
+                  Expiry dates and click limits drive the redirect.
                 </p>
               </article>
 
@@ -379,7 +377,7 @@ export function LandingPage({ onNavigate }) {
                   Campaigns &amp; organisation
                 </h3>
                 <p className="mt-2.5 text-[13px] leading-[1.58] text-ink-muted">
-                  Group links by campaign and tag; compare campaign totals.
+                  Group links by campaign; compare campaign totals.
                 </p>
               </article>
 
@@ -408,7 +406,7 @@ export function LandingPage({ onNavigate }) {
                   Safety &amp; governance
                 </h3>
                 <p className="mt-2.5 max-w-[460px] text-[13px] leading-[1.58] text-ink-muted">
-                  Admins can disable abusive links; disabled links keep their
+                  Disable links in your workspace; disabled links keep their
                   analytics.
                 </p>
               </article>
@@ -417,9 +415,9 @@ export function LandingPage({ onNavigate }) {
             </div>
 
             <p className="mt-5 text-[11.5px] leading-[1.55] text-ink-subtle">
-              LinkPulse is a hackathon project: QR, bulk import and admin tools
-              are part of the product scope &mdash; connect them to your backend
-              as they are implemented.
+              QR codes, bulk import and click analytics are connected to the
+              FastAPI backend. The demo and analytics charts below use sample
+              data for illustration only.
             </p>
           </div>
         </section>
@@ -458,10 +456,10 @@ export function LandingPage({ onNavigate }) {
                 the experience.
               </h2>
               <p className="mt-6 max-w-[410px] text-[14px] leading-[1.65] text-mist/85">
-                Rules drive the actual redirect: status, expiry, click limits
-                and password checks run before a visitor is sent on. Admins can
-                disable abusive links, which stops redirects immediately while
-                keeping analytics.
+                Rules drive the actual redirect: status, expiry and click limits
+                run before a visitor is sent on. Workspace owners can disable
+                links, which stops redirects immediately while keeping
+                analytics.
               </p>
             </div>
 

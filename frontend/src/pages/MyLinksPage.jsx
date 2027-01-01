@@ -44,23 +44,32 @@ export function MyLinksPage({
   onNavigate,
   links,
   campaigns,
+  loading = false,
+  error = null,
   onSelectLink,
   onToggleStatus,
   onDeleteLink,
   initialCampaign = 'all',
   accountName,
+  onSignOut,
 }) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [campaignFilter, setCampaignFilter] = useState(initialCampaign)
   const [copiedId, setCopiedId] = useState(null)
+  const [busyId, setBusyId] = useState(null)
   const [notice, setNotice] = useState(null)
 
   const filteredLinks = useMemo(() => {
     const query = search.trim().toLowerCase()
     return links.filter((link) => {
       if (statusFilter !== 'all' && link.status !== statusFilter) return false
-      if (campaignFilter !== 'all' && link.campaign !== campaignFilter) {
+      if (campaignFilter === 'none' && link.campaignId != null) return false
+      if (
+        campaignFilter !== 'all' &&
+        campaignFilter !== 'none' &&
+        String(link.campaignId) !== String(campaignFilter)
+      ) {
         return false
       }
       if (!query) return true
@@ -82,13 +91,51 @@ export function MyLinksPage({
   )
 
   const handleCopy = async (link) => {
-    const url = buildShortUrl(link.alias)
+    const url = buildShortUrl(link.shortCode)
     try {
       await navigator.clipboard.writeText(url)
       setCopiedId(link.id)
       window.setTimeout(() => setCopiedId(null), 1600)
     } catch {
       setNotice({ tone: 'info', message: `Copy manually: ${url}` })
+    }
+  }
+
+  const handleToggle = async (link) => {
+    setBusyId(link.id)
+    setNotice(null)
+    try {
+      await onToggleStatus(link)
+      setNotice({
+        tone: 'success',
+        message: `/${link.alias} ${link.isActive ? 'disabled' : 're-enabled'}.`,
+      })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        message: err?.message || 'Could not update link status.',
+      })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleDeactivateDelete = async (link) => {
+    setBusyId(link.id)
+    setNotice(null)
+    try {
+      await onDeleteLink(link)
+      setNotice({
+        tone: 'info',
+        message: `/${link.alias} was deactivated (soft-deleted) so click analytics remain preserved.`,
+      })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        message: err?.message || 'Could not deactivate link.',
+      })
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -99,6 +146,7 @@ export function MyLinksPage({
         onNavigate={onNavigate}
         variant="dashboard"
         accountName={accountName}
+        onSignOut={onSignOut}
       />
 
       <main className="flex-1">
@@ -183,8 +231,9 @@ export function MyLinksPage({
                   className="lp-input-light w-full py-2.5 text-[13px] lg:w-[190px]"
                 >
                   <option value="all">All campaigns</option>
+                  <option value="none">Unassigned</option>
                   {campaigns.map((camp) => (
-                    <option key={camp.id} value={camp.name}>
+                    <option key={camp.id} value={String(camp.id)}>
                       {camp.name}
                     </option>
                   ))}
@@ -205,11 +254,16 @@ export function MyLinksPage({
               </div>
             </div>
 
+            {error && <StatusBanner status={{ tone: 'error', message: error }} surface="light" />}
             <StatusBanner status={notice} surface="light" />
 
             {/* Links List Card */}
             <div className="overflow-hidden rounded-2xl border border-sage-border bg-[#fbfaf6] shadow-[0_14px_32px_rgba(14,31,26,0.05)]">
-              {filteredLinks.length === 0 ? (
+              {loading ? (
+                <p className="px-6 py-16 text-center font-mono text-[12px] text-ink-subtle">
+                  Loading your links...
+                </p>
+              ) : filteredLinks.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                   <span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-forest-dark text-mint">
                     <LinkGlyph className="h-6 w-6" />
@@ -242,91 +296,92 @@ export function MyLinksPage({
                   </div>
 
                   <ul className="divide-y divide-ink/[0.08]">
-                    {filteredLinks.map((link) => (
-                      <li
-                        key={link.id}
-                        className="flex flex-col gap-4 px-5 py-5 transition-colors hover:bg-sage/30 sm:px-6 lg:grid lg:grid-cols-[1.25fr_1.4fr_0.9fr_0.75fr_0.65fr_auto] lg:items-center lg:gap-4"
-                      >
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectLink(link.id)
-                              onNavigate('/link-details')
-                            }}
-                            className="font-mono text-[13px] font-medium text-forest-dark underline-offset-4 hover:underline"
-                          >
-                            /{link.alias}
-                          </button>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[10.5px] text-ink-subtle">
-                              Created {link.createdAt}
-                            </span>
-                            {link.passwordProtected && (
-                              <span className="rounded bg-forest-emerald/10 px-1.5 py-0.5 font-mono text-[9.5px] text-forest-emerald">
-                                Protected
+                    {filteredLinks.map((link) => {
+                      const isBusy = busyId === link.id
+                      return (
+                        <li
+                          key={link.id}
+                          className="flex flex-col gap-4 px-5 py-5 transition-colors hover:bg-sage/30 sm:px-6 lg:grid lg:grid-cols-[1.25fr_1.4fr_0.9fr_0.75fr_0.65fr_auto] lg:items-center lg:gap-4"
+                        >
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectLink(link.id)
+                                onNavigate('/link-details')
+                              }}
+                              className="font-mono text-[13px] font-medium text-forest-dark underline-offset-4 hover:underline"
+                            >
+                              /{link.alias}
+                            </button>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[10.5px] text-ink-subtle">
+                                Created {link.createdAt}
                               </span>
-                            )}
+                            </div>
                           </div>
-                        </div>
 
-                        <p className="min-w-0 truncate text-[12.5px] text-ink-muted">
-                          {link.destinationUrl}
-                        </p>
+                          <p className="min-w-0 truncate text-[12.5px] text-ink-muted">
+                            {link.destinationUrl}
+                          </p>
 
-                        <div>
-                          <span className="inline-flex rounded-md border border-sage-border bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink-muted">
-                            {link.campaign}
-                          </span>
-                        </div>
+                          <div>
+                            <span className="inline-flex rounded-md border border-sage-border bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink-muted">
+                              {link.campaign}
+                            </span>
+                          </div>
 
-                        <div>
-                          <StatusPill status={link.status} />
-                        </div>
+                          <div>
+                            <StatusPill status={link.status} />
+                          </div>
 
-                        <p className="font-mono text-[13px] font-medium text-ink tabular-nums lg:text-right">
-                          {link.clicks}
-                        </p>
+                          <p className="font-mono text-[13px] font-medium text-ink tabular-nums lg:text-right">
+                            {link.clicks}
+                          </p>
 
-                        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(link)}
-                            className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-ink transition-colors hover:border-forest-emerald/45 hover:bg-sage/60"
-                          >
-                            {copiedId === link.id ? 'Copied' : 'Copy'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(link)}
+                              className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-ink transition-colors hover:border-forest-emerald/45 hover:bg-sage/60"
+                            >
+                              {copiedId === link.id ? 'Copied' : 'Copy'}
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectLink(link.id)
-                              onNavigate('/link-details')
-                            }}
-                            className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-forest-emerald transition-colors hover:border-forest-emerald/45 hover:bg-sage/60"
-                          >
-                            Rules & QR
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectLink(link.id)
+                                onNavigate('/link-details')
+                              }}
+                              className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-forest-emerald transition-colors hover:border-forest-emerald/45 hover:bg-sage/60"
+                            >
+                              Rules &amp; QR
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onToggleStatus(link.id)}
-                            className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-ink-muted transition-colors hover:border-coral-muted/60 hover:text-ink"
-                          >
-                            {link.status === 'active' ? 'Disable' : 'Enable'}
-                          </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggle(link)}
+                              className="rounded-md border border-sage-border bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-ink-muted transition-colors hover:border-coral-muted/60 hover:text-ink disabled:opacity-50"
+                            >
+                              {link.isActive ? 'Disable' : 'Enable'}
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onDeleteLink(link.id)}
-                            aria-label={`Delete /${link.alias}`}
-                            className="rounded-md border border-coral-muted/35 bg-coral/[0.08] px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#8d5232] transition-colors hover:bg-coral/20"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </li>
-                    ))}
+                            <button
+                              type="button"
+                              disabled={isBusy || !link.isActive}
+                              onClick={() => handleDeactivateDelete(link)}
+                              aria-label={`Deactivate /${link.alias}`}
+                              title="Soft-deletes (deactivates) link while keeping click analytics"
+                              className="rounded-md border border-coral-muted/35 bg-coral/[0.08] px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#8d5232] transition-colors hover:bg-coral/20 disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              Deactivate
+                            </button>
+                          </div>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </>
               )}

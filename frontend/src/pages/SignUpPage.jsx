@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CompactFooter } from '../components/CompactFooter'
 import { PasswordField, StatusBanner } from '../components/FormFields'
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
+import { authApi } from '../lib/api'
 
 const ONBOARDING_STEPS = [
   {
@@ -27,6 +28,7 @@ export function SignUpPage({ onNavigate, onAuthSuccess }) {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [acceptedTerms, setAcceptedTerms] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [status, setStatus] = useState(null)
 
   const handleLinkClick = (event, route) => {
@@ -34,20 +36,11 @@ export function SignUpPage({ onNavigate, onAuthSuccess }) {
     onNavigate(route)
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    const trimmedName = fullName.trim()
-    const trimmedEmail = email.trim()
+    const normalizedEmail = email.trim().toLowerCase()
 
-    if (trimmedName.length < 2) {
-      setStatus({
-        tone: 'error',
-        message: 'Please enter your full name.',
-      })
-      return
-    }
-
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
       setStatus({
         tone: 'error',
         message: 'Please enter a valid email address.',
@@ -79,12 +72,26 @@ export function SignUpPage({ onNavigate, onAuthSuccess }) {
       return
     }
 
-    if (onAuthSuccess) {
-      onAuthSuccess({ name: trimmedName, email: trimmedEmail })
-      return
+    setSubmitting(true)
+    setStatus(null)
+    try {
+      await authApi.register({ email: normalizedEmail, password })
+      const loginData = await authApi.login({
+        email: normalizedEmail,
+        password,
+      })
+      await onAuthSuccess({
+        token: loginData.access_token,
+        rememberMe: true,
+      })
+    } catch (err) {
+      setStatus({
+        tone: 'error',
+        message: err?.message || 'Could not create your account.',
+      })
+    } finally {
+      setSubmitting(false)
     }
-
-    onNavigate('/dashboard')
   }
 
   return (
@@ -231,9 +238,12 @@ export function SignUpPage({ onNavigate, onAuthSuccess }) {
                       setFullName(e.target.value)
                       if (status) setStatus(null)
                     }}
-                    placeholder="Alex Rivera"
+                    placeholder="Alex Rivera (optional — account uses email)"
                     className="lp-input-dark mt-1.5 py-2.5"
                   />
+                  <p className="mt-1 font-mono text-[10px] text-mist-dim">
+                    Note: accounts are currently stored by email address only.
+                  </p>
                 </div>
 
                 <div>
@@ -305,9 +315,13 @@ export function SignUpPage({ onNavigate, onAuthSuccess }) {
 
                 <StatusBanner status={status} surface="dark" />
 
-                <button type="submit" className="lp-btn-coral mt-1 w-full">
-                  Create account
-                  <span aria-hidden="true">&rarr;</span>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="lp-btn-coral mt-1 w-full disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submitting ? 'Creating account...' : 'Create account'}
+                  {!submitting && <span aria-hidden="true">&rarr;</span>}
                 </button>
               </form>
 

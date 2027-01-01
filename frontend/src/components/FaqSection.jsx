@@ -29,7 +29,7 @@ const FAQ_ITEMS = [
     id: 'password-protected',
     question: 'Can a link be password protected?',
     answer:
-      'Yes. Password protection lets you gate shared links so only visitors with the passphrase are sent through to the destination.',
+      'Password-protected links are planned for a future backend release and are not available in this API version.',
   },
   {
     id: 'track-performance',

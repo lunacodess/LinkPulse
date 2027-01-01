@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { clearStoredToken } from '../lib/api'
 import { BrandMark } from './BrandMark'
 
 const WORKSPACE_CENTER_LINKS = [
@@ -77,7 +78,8 @@ export function WorkspaceHeader({
   currentRoute,
   onNavigate,
   variant = 'auth',
-  accountName = 'test',
+  accountName = '',
+  onSignOut,
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
@@ -280,14 +282,6 @@ export function WorkspaceHeader({
                     Bulk Import (CSV)
                   </a>
                   <a
-                    href="#/gate"
-                    role="menuitem"
-                    onClick={(e) => handleNav(e, '/gate')}
-                    className="flex w-full items-center px-3.5 py-2 text-[12.5px] text-mist-muted transition-colors hover:bg-white/[0.05] hover:text-white"
-                  >
-                    Link Gate Preview
-                  </a>
-                  <a
                     href="#/admin"
                     role="menuitem"
                     onClick={(e) => handleNav(e, '/admin')}
@@ -295,14 +289,22 @@ export function WorkspaceHeader({
                   >
                     Safety &amp; Governance
                   </a>
-                  <a
-                    href="#/signin"
+                  <button
+                    type="button"
                     role="menuitem"
-                    onClick={(e) => handleNav(e, '/signin')}
-                    className="mt-1 flex w-full items-center border-t border-white/[0.07] px-3.5 py-2 text-[12.5px] text-coral transition-colors hover:bg-white/[0.05]"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setAccountOpen(false)
+                      if (onSignOut) onSignOut()
+                      else {
+                        clearStoredToken()
+                        onNavigate('/signin')
+                      }
+                    }}
+                    className="mt-1 flex w-full items-center border-t border-white/[0.07] px-3.5 py-2 text-left text-[12.5px] text-coral transition-colors hover:bg-white/[0.05]"
                   >
                     Sign out
-                  </a>
+                  </button>
                 </div>
               )}
             </div>
@@ -382,13 +384,6 @@ export function WorkspaceHeader({
               >
                 Safety &amp; Governance
               </a>
-              <a
-                href="#/gate"
-                onClick={(e) => handleNav(e, '/gate')}
-                className="rounded-lg px-3 py-2.5 text-[14px] font-medium text-mist-muted hover:bg-white/[0.04] hover:text-white"
-              >
-                Link Gate Preview
-              </a>
               <div className="mt-3 flex flex-col gap-2 border-t border-white/[0.07] pt-3 sm:hidden">
                 <a
                   href="#/create"
@@ -397,13 +392,18 @@ export function WorkspaceHeader({
                 >
                   + Create Link
                 </a>
-                <a
-                  href="#/signin"
-                  onClick={(e) => handleNav(e, '/signin')}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setAccountOpen(false)
+                    if (onSignOut) onSignOut()
+                    else onNavigate('/signin')
+                  }}
                   className="lp-btn-outline-dark w-full py-2.5 text-[13px]"
                 >
                   Sign out
-                </a>
+                </button>
               </div>
             </div>
           </nav>

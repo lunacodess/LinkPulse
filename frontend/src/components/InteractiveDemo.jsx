@@ -54,6 +54,9 @@ export function InteractiveDemo() {
         >
           See the journey behind a click.
         </h2>
+        <p className="mt-4 inline-flex items-center rounded-full border border-coral/38 bg-coral/[0.05] px-3.5 py-1 text-[11px] font-medium text-coral">
+          Sample preview &mdash; not live workspace data
+        </p>
 
         {/* Mock workspace window */}
         <div className="mt-10 max-w-[780px] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0f211b] shadow-[0_24px_60px_rgba(4,12,9,0.28)]">
